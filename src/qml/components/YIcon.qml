@@ -26,6 +26,7 @@ Item {
         "grid_view":           "grid_view.svg",
         "info":                "info.svg",
         "keyboard_arrow_down": "chevron_down.svg",
+        "logout":              "logout.svg",
         "menu":                "menu.svg",
         "menu_open":           "menu_open.svg",
         "open_in_new":         "shortcut.svg",

@@ -1014,6 +1014,7 @@ void DownloadManager::togglePauseDownload(const QString& id) {
                              {IsPausedRole, StatusRole, StageTextRole, SpeedTextRole, EtaRole});
         }
         emit downloadPaused(id);
+        emit activeDownloadsChanged();
         updateAggregateSpeed();
     } else {
         task->isPaused = false;
@@ -1031,6 +1032,7 @@ void DownloadManager::togglePauseDownload(const QString& id) {
         }
         startRequest(id);
         emit downloadResumed(id);
+        emit activeDownloadsChanged();
     }
 }
 

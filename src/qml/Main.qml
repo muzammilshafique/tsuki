@@ -20,33 +20,62 @@ ApplicationWindow {
     property real prePlayerY: -1
 
     Component.onCompleted: {
-        const sx = appSettings.windowX()
-        const sy = appSettings.windowY()
-        if (sx >= 0 && sy >= 0) {
-            window.x = sx
-            window.y = sy
+        const isWayland = Qt.platform.pluginName.indexOf("wayland") !== -1
+        if (!isWayland) {
+            const sx = appSettings.windowX()
+            const sy = appSettings.windowY()
+            if (sx >= 0 && sy >= 0) {
+                window.x = sx
+                window.y = sy
+            }
         }
         if (appSettings.windowMaximized()) {
             window.showMaximized()
         }
     }
 
-    onWidthChanged: Qt.callLater(saveGeometry)
-    onHeightChanged: Qt.callLater(saveGeometry)
-    onXChanged: Qt.callLater(saveGeometry)
-    onYChanged: Qt.callLater(saveGeometry)
-    onVisibilityChanged: Qt.callLater(saveGeometry)
+    Timer {
+        id: saveGeomTimer
+        interval: 250
+        repeat: false
+        onTriggered: window.saveGeometry()
+    }
+
+    onWidthChanged: saveGeomTimer.restart()
+    onHeightChanged: saveGeomTimer.restart()
+    onXChanged: if (Qt.platform.pluginName.indexOf("wayland") === -1) saveGeomTimer.restart()
+    onYChanged: if (Qt.platform.pluginName.indexOf("wayland") === -1) saveGeomTimer.restart()
+    onVisibilityChanged: saveGeomTimer.restart()
+
+    Shortcut {
+        sequence: "Ctrl+Q"
+        context: Qt.ApplicationShortcut
+        onActivated: Qt.quit()
+    }
+
+    Shortcut {
+        sequence: "F11"
+        context: Qt.ApplicationShortcut
+        onActivated: {
+            if (window.visibility === Window.FullScreen) {
+                window.showNormal()
+            } else {
+                window.showFullScreen()
+            }
+        }
+    }
 
     function saveGeometry() {
         if (window.visibility === Window.FullScreen) return
+        const isWayland = Qt.platform.pluginName.indexOf("wayland") !== -1
         if (window.visibility === Window.Windowed) {
             prePlayerWidth = window.width
             prePlayerHeight = window.height
-            prePlayerX = window.x
-            prePlayerY = window.y
-            appSettings.saveWindowGeometry(window.x, window.y, window.width, window.height, false)
+            prePlayerX = isWayland ? -1 : window.x
+            prePlayerY = isWayland ? -1 : window.y
+            appSettings.saveWindowGeometry(prePlayerX, prePlayerY, window.width, window.height, false)
         } else if (window.visibility === Window.Maximized) {
-            appSettings.saveWindowGeometry(window.x, window.y, appSettings.windowWidth(), appSettings.windowHeight(), true)
+            appSettings.saveWindowGeometry(isWayland ? -1 : window.x, isWayland ? -1 : window.y, appSettings.windowWidth(), appSettings.windowHeight(), true)
         }
     }
 
@@ -85,6 +114,9 @@ ApplicationWindow {
             onGameDetailsRequested: function(gameId, epicAppName) {
                 window.openGameDetailPage(gameId, epicAppName)
             }
+            onStoreGameRequested: function(storeType, storeItemId) {
+                window.openStoreGamePage(storeType, storeItemId)
+            }
             onSettingsRequested: {
                 window.openSettingsPage()
             }
@@ -118,6 +150,18 @@ ApplicationWindow {
             item.winetricksRequested.connect(function(prefixId, gameTitle) {
                 window.openWinetricks(prefixId, gameTitle)
             })
+        }
+    }
+
+    function openStoreGamePage(storeType, storeItemId) {
+        const item = stack.push(Qt.resolvedUrl("pages/StoreGamePage.qml"), {
+            storeType: storeType || "epic",
+            epicAppName: storeType === "epic" ? (storeItemId || "") : "",
+            gogGameId: storeType === "gog" ? (storeItemId || "") : ""
+        })
+        if (item) {
+            item.externalModalOpen = Qt.binding(function() { return window.isWinetricksOpen || window.isCloudConflictOpen })
+            item.backRequested.connect(function() { stack.pop() })
         }
     }
 

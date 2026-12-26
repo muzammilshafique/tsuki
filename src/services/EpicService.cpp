@@ -294,7 +294,13 @@ EpicLibraryModel::EpicLibraryModel(EpicService* service, DatabaseManager* db, QO
     , m_db(db)
 {
     connect(m_service, &EpicService::libraryUpdated, this, &EpicLibraryModel::reload);
-    connect(m_service, &EpicService::updatesChanged, this, &EpicLibraryModel::reload);
+    connect(m_service, &EpicService::updatesChanged, this, [this]() {
+        if (!m_visibleItems.isEmpty()) {
+            emit dataChanged(createIndex(0, 0),
+                             createIndex(m_visibleItems.size() - 1, 0),
+                             {HasUpdateRole});
+        }
+    });
     connect(m_service, &EpicService::downloadStateChanged, this, &EpicLibraryModel::notifyAppChanged);
     connect(m_service, &EpicService::downloadFinished, this, [this](const QString&, const QString&) {
         reload();

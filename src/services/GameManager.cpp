@@ -22,11 +22,11 @@ GameListModel::GameListModel(DatabaseManager *db, RunnerManager *runnerMgr,
     : QAbstractListModel(parent), m_db(db), m_runnerMgr(runnerMgr),
       m_launchPipeline(launchPipeline) {
   connect(m_launchPipeline, &LaunchPipeline::runningGamesChanged, this,
-          &GameListModel::reload);
+          [this]() { syncDynamicRoles({IsRunningRole, YearRole}); });
   connect(m_launchPipeline, &LaunchPipeline::gameStopped, this,
-          [this]() { reload(); });
+          [this]() { syncDynamicRoles({IsRunningRole, YearRole}); });
   connect(m_runnerMgr, &RunnerManager::runnersChanged, this,
-          &GameListModel::reload);
+          [this]() { syncDynamicRoles({TypeRole, RunnerTagRole}); });
   reload();
 }
 
@@ -34,7 +34,8 @@ void GameListModel::setEpicService(EpicService *epicSvc) {
   if (m_epicService == epicSvc) return;
   m_epicService = epicSvc;
   if (m_epicService) {
-    connect(m_epicService, &EpicService::updatesChanged, this, &GameListModel::reload);
+    connect(m_epicService, &EpicService::updatesChanged, this,
+            [this]() { syncDynamicRoles({HasUpdateRole}); });
   }
 }
 
@@ -72,6 +73,9 @@ QHash<int, QByteArray> GameListModel::roleNames() const {
           {IsNativeRole, "isNative"},
           {SourceRole, "source"},
           {IsEpicRole, "isEpic"},
+          {IsGogRole, "isGog"},
+          {GogGameIdRole, "gogGameId"},
+          {StoreUrlRole, "storeUrl"},
           {EpicAppNameRole, "epicAppName"},
           {HasUpdateRole, "hasUpdate"}};
 }
@@ -150,6 +154,12 @@ QVariant GameListModel::data(const QModelIndex &index, int role) const {
     return g.source;
   case IsEpicRole:
     return g.isEpic();
+  case IsGogRole:
+    return g.isGog();
+  case GogGameIdRole:
+    return g.gogGameId;
+  case StoreUrlRole:
+    return g.gogStoreUrl;
   case EpicAppNameRole:
     return g.epicAppName;
   case HasUpdateRole:
@@ -173,6 +183,7 @@ void GameListModel::setFilterType(int type) {
   if (m_filterType == type)
     return;
   m_filterType = type;
+  m_needsFullReset = true;
   emit filterTypeChanged();
   emit activeFiltersChanged();
   reload();
@@ -182,6 +193,7 @@ void GameListModel::setSortMode(int mode) {
   if (m_sortMode == mode)
     return;
   m_sortMode = mode;
+  m_needsFullReset = true;
   emit sortModeChanged();
   reload();
 }
@@ -190,6 +202,7 @@ void GameListModel::setCategoryFilter(const QString &cat) {
   if (m_categoryFilter == cat)
     return;
   m_categoryFilter = cat;
+  m_needsFullReset = true;
   emit categoryFilterChanged();
   emit activeFiltersChanged();
   reload();
@@ -206,6 +219,7 @@ void GameListModel::setActiveFilters(const QStringList &filters) {
   if (m_activeFilters == clean)
     return;
   m_activeFilters = clean;
+  m_needsFullReset = true;
   emit activeFiltersChanged();
   reload();
 }
@@ -221,6 +235,7 @@ void GameListModel::setActiveCategories(const QStringList &categories) {
   if (m_activeCategories == clean)
     return;
   m_activeCategories = clean;
+  m_needsFullReset = true;
   emit activeCategoriesChanged();
   emit activeFiltersChanged();
   reload();
@@ -287,6 +302,7 @@ void GameListModel::clearFilters() {
     changed = true;
   }
   if (changed) {
+    m_needsFullReset = true;
     emit activeFiltersChanged();
     reload();
   }
@@ -297,19 +313,49 @@ void GameListModel::setSearchQuery(const QString &query) {
   if (m_searchQuery == trimmed)
     return;
   m_searchQuery = trimmed;
+  m_needsFullReset = true;
   reload();
 }
 
-void GameListModel::reload() {
-  beginResetModel();
+void GameListModel::syncDynamicRoles(const QList<int> &roles) {
+  if (m_visibleGames.isEmpty())
+    return;
+  if (m_filterType == 2) {
+    reload();
+    return;
+  }
+  emit dataChanged(createIndex(0, 0),
+                   createIndex(m_visibleGames.size() - 1, 0), roles);
+}
+
+void GameListModel::updateGameInPlace(const QString &gameId,
+                                      const GameRecord &record,
+                                      const QList<int> &roles) {
+  for (int i = 0; i < m_visibleGames.size(); ++i) {
+    if (m_visibleGames.at(i).id == gameId) {
+      m_visibleGames[i] = record;
+      const QModelIndex idx = createIndex(i, 0);
+      if (roles.isEmpty()) {
+        emit dataChanged(idx, idx);
+      } else {
+        emit dataChanged(idx, idx, roles);
+      }
+      return;
+    }
+  }
+}
+
+QList<GameRecord> GameListModel::buildVisibleGames() const {
   const QList<GameRecord> all = m_db->getAllGames();
-  m_visibleGames.clear();
+  QList<GameRecord> next;
+  next.reserve(all.size());
 
   const QString q = m_searchQuery.toLower();
   const QString catFilter = m_categoryFilter.trimmed();
   const bool fLinux = m_activeFilters.contains(QStringLiteral("linux"));
   const bool fWindows = m_activeFilters.contains(QStringLiteral("windows"));
   const bool fEpic = m_activeFilters.contains(QStringLiteral("epic"));
+  const bool fGog = m_activeFilters.contains(QStringLiteral("gog"));
   const bool fLocal = m_activeFilters.contains(QStringLiteral("local"));
   const bool fFavourite = m_activeFilters.contains(QStringLiteral("favourite"));
 
@@ -347,8 +393,9 @@ void GameListModel::reload() {
       const bool platMatch = (fLinux && g.isNative()) || (fWindows && !g.isNative());
       if (!platMatch) continue;
     }
-    if (fEpic || fLocal) {
-      const bool srcMatch = (fEpic && g.isEpic()) || (fLocal && !g.isEpic());
+    if (fEpic || fGog || fLocal) {
+      const bool isLocal = !g.isEpic() && !g.isGog();
+      const bool srcMatch = (fEpic && g.isEpic()) || (fGog && g.isGog()) || (fLocal && isLocal);
       if (!srcMatch) continue;
     }
     if (fFavourite && !g.isFavorite) {
@@ -374,10 +421,10 @@ void GameListModel::reload() {
       continue;
     }
 
-    m_visibleGames.append(g);
+    next.append(g);
   }
 
-  std::sort(m_visibleGames.begin(), m_visibleGames.end(),
+  std::sort(next.begin(), next.end(),
             [this](const GameRecord &a, const GameRecord &b) {
               if (a.isPinned != b.isPinned)
                 return a.isPinned > b.isPinned;
@@ -403,8 +450,192 @@ void GameListModel::reload() {
               }
             });
 
-  endResetModel();
-  emit countChanged();
+  return next;
+}
+
+void GameListModel::applyVisibleGamesDiff(const QList<GameRecord> &next,
+                                          bool allowReset) {
+  const int oldCount = m_visibleGames.size();
+  if (allowReset && (m_needsFullReset || oldCount == 0)) {
+    beginResetModel();
+    m_visibleGames = next;
+    m_needsFullReset = false;
+    endResetModel();
+    if (oldCount != m_visibleGames.size()) {
+      emit countChanged();
+    }
+    return;
+  }
+
+  m_needsFullReset = false;
+
+  QSet<QString> nextIds;
+  nextIds.reserve(next.size());
+  for (const GameRecord &g : next) {
+    nextIds.insert(g.id);
+  }
+
+  // 1. Remove items no longer visible
+  for (int i = m_visibleGames.size() - 1; i >= 0; --i) {
+    if (!nextIds.contains(m_visibleGames.at(i).id)) {
+      beginRemoveRows(QModelIndex(), i, i);
+      m_visibleGames.removeAt(i);
+      endRemoveRows();
+    }
+  }
+
+  // 2. Insert, move, or update in place to match `next` order
+  for (int targetIdx = 0; targetIdx < next.size(); ++targetIdx) {
+    const GameRecord &targetRec = next.at(targetIdx);
+    int curIdx = -1;
+    for (int j = targetIdx; j < m_visibleGames.size(); ++j) {
+      if (m_visibleGames.at(j).id == targetRec.id) {
+        curIdx = j;
+        break;
+      }
+    }
+
+    if (curIdx == -1) {
+      beginInsertRows(QModelIndex(), targetIdx, targetIdx);
+      m_visibleGames.insert(targetIdx, targetRec);
+      endInsertRows();
+      continue;
+    }
+
+    if (curIdx != targetIdx) {
+      beginMoveRows(QModelIndex(), curIdx, curIdx, QModelIndex(), targetIdx);
+      m_visibleGames.move(curIdx, targetIdx);
+      endMoveRows();
+    }
+
+    const GameRecord &oldRec = m_visibleGames.at(targetIdx);
+    const bool changed =
+        oldRec.title != targetRec.title ||
+        oldRec.coverPath != targetRec.coverPath ||
+        oldRec.bannerPath != targetRec.bannerPath ||
+        oldRec.logoPath != targetRec.logoPath ||
+        oldRec.iconPath != targetRec.iconPath ||
+        oldRec.runnerId != targetRec.runnerId ||
+        oldRec.prefixId != targetRec.prefixId ||
+        oldRec.executablePath != targetRec.executablePath ||
+        oldRec.platform != targetRec.platform ||
+        oldRec.isPinned != targetRec.isPinned ||
+        oldRec.isFavorite != targetRec.isFavorite ||
+        oldRec.isHidden != targetRec.isHidden ||
+        oldRec.playtimeSeconds != targetRec.playtimeSeconds ||
+        oldRec.lastPlayedTimestamp != targetRec.lastPlayedTimestamp ||
+        oldRec.categories != targetRec.categories ||
+        oldRec.source != targetRec.source ||
+        oldRec.epicAppName != targetRec.epicAppName ||
+        oldRec.gogGameId != targetRec.gogGameId ||
+        oldRec.gogStoreUrl != targetRec.gogStoreUrl ||
+        oldRec.gogInstallDir != targetRec.gogInstallDir;
+    if (changed) {
+      m_visibleGames[targetIdx] = targetRec;
+      const QModelIndex idx = createIndex(targetIdx, 0);
+      emit dataChanged(idx, idx);
+    }
+  }
+
+  if (oldCount != m_visibleGames.size()) {
+    emit countChanged();
+  }
+}
+
+QString GameManager::registerGogGame(const QString &gogGameId,
+                                     const QString &title,
+                                     const QString &executablePath,
+                                     const QString &installDir,
+                                     const QString &platform,
+                                     const QString &storeUrl,
+                                     const QString &coverPath,
+                                     const QString &bannerPath,
+                                     const QString &runnerId,
+                                     const QString &prefixMode,
+                                     const QString &customPrefixName,
+                                     const QString &customPrefixLocation,
+                                     const QString &prefixArch,
+                                     const QString &workingDirectory) {
+  if (gogGameId.trimmed().isEmpty()) {
+    return QString();
+  }
+  const bool isLinux = (platform.toLower() == QLatin1String("linux"));
+  const QString resolvedWorkDir =
+      !workingDirectory.trimmed().isEmpty()
+          ? QDir::cleanPath(workingDirectory.trimmed())
+          : (!executablePath.trimmed().isEmpty()
+                 ? QFileInfo(executablePath.trimmed()).absolutePath()
+                 : installDir.trimmed());
+  QString resolvedPrefixId = QStringLiteral("default-prefix");
+  if (!isLinux) {
+    if (prefixMode == QLatin1String("dedicated") && m_prefixMgr) {
+      const QString pfxName = !customPrefixName.trimmed().isEmpty()
+                                  ? customPrefixName.trimmed()
+                                  : m_prefixMgr->suggestShortPrefixName(title);
+      const QString pfxLoc = !customPrefixLocation.trimmed().isEmpty()
+                                 ? customPrefixLocation.trimmed()
+                                 : m_settings->defaultPrefixLocation();
+      const QString pfxArch = prefixArch.isEmpty() ? QStringLiteral("win64") : prefixArch;
+      const QString created = m_prefixMgr->createPrefix(pfxName, pfxLoc, pfxArch, runnerId);
+      if (!created.isEmpty()) resolvedPrefixId = created;
+    } else if (!prefixMode.trimmed().isEmpty()) {
+      resolvedPrefixId = prefixMode.trimmed();
+    }
+  }
+
+  if (auto existing = m_db->getGameByGogId(gogGameId); existing.has_value()) {
+    GameRecord g = *existing;
+    if (!title.trimmed().isEmpty()) g.title = title.trimmed();
+    if (!executablePath.trimmed().isEmpty()) g.executablePath = executablePath.trimmed();
+    if (!installDir.trimmed().isEmpty()) {
+      g.gogInstallDir = installDir.trimmed();
+    }
+    if (!resolvedWorkDir.isEmpty()) {
+      g.workingDirectory = resolvedWorkDir;
+    }
+    if (!storeUrl.trimmed().isEmpty()) g.gogStoreUrl = storeUrl.trimmed();
+    if (!coverPath.trimmed().isEmpty()) g.coverPath = coverPath;
+    if (!bannerPath.trimmed().isEmpty()) g.bannerPath = bannerPath;
+    g.platform = isLinux ? QStringLiteral("linux") : QStringLiteral("windows");
+    if (!isLinux) {
+      if (!runnerId.trimmed().isEmpty()) g.runnerId = runnerId.trimmed();
+      g.prefixId = resolvedPrefixId;
+    }
+    m_db->saveGame(g);
+    m_model->reload();
+    emit gamesChanged();
+    return g.id;
+  }
+
+  GameRecord g;
+  g.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  g.title = title.trimmed().isEmpty() ? QStringLiteral("GOG Game %1").arg(gogGameId) : title.trimmed();
+  g.executablePath = executablePath.trimmed();
+  g.workingDirectory = resolvedWorkDir;
+  g.source = QStringLiteral("gog");
+  g.gogGameId = gogGameId.trimmed();
+  g.gogStoreUrl = storeUrl.trimmed();
+  g.gogInstallDir = installDir.trimmed();
+  g.platform = isLinux ? QStringLiteral("linux") : QStringLiteral("windows");
+  if (!isLinux) {
+    g.runnerId = runnerId.trimmed().isEmpty() ? m_settings->defaultRunnerId() : runnerId.trimmed();
+    g.prefixId = resolvedPrefixId;
+  }
+  g.coverPath = coverPath;
+  g.bannerPath = bannerPath;
+  g.addedTimestamp = QDateTime::currentSecsSinceEpoch();
+
+  if (m_db->saveGame(g)) {
+    m_model->reload();
+    emit gamesChanged();
+    emit gameAdded(g.id, g.title);
+    return g.id;
+  }
+  return QString();
+}
+
+void GameListModel::reload() {
+  applyVisibleGamesDiff(buildVisibleGames(), true);
 }
 
 GameManager::GameManager(DatabaseManager *db, AppSettings *settings,
@@ -1179,8 +1410,11 @@ QString GameManager::guessTitleFromExecutable(const QString &exePath) const {
         }
 
         bool deletedDiskFiles = false;
-        if (deleteGameFiles && g.isEpic() && !g.epicInstallDir.isEmpty()) {
-          const QString cleanDir = QDir::cleanPath(g.epicInstallDir);
+        const QString managedInstallDir =
+            g.isEpic() ? g.epicInstallDir
+                       : (g.isGog() ? g.gogInstallDir : QString());
+        if (deleteGameFiles && !managedInstallDir.isEmpty()) {
+          const QString cleanDir = QDir::cleanPath(managedInstallDir);
           const QString homeClean = QDir::cleanPath(QDir::homePath());
           if (!cleanDir.isEmpty() && cleanDir != QStringLiteral("/") &&
               cleanDir != homeClean && QDir(cleanDir).exists()) {
@@ -1231,7 +1465,15 @@ QString GameManager::guessTitleFromExecutable(const QString &exePath) const {
         GameRecord g = *opt;
         g.isFavorite = !g.isFavorite;
         m_db->saveGame(g);
-        m_model->reload();
+        const bool filteringFavs =
+            m_model->filterType() == 3 ||
+            m_model->activeFilters().contains(QStringLiteral("favourite"));
+        if (filteringFavs) {
+          m_model->reload();
+        } else {
+          m_model->updateGameInPlace(gameId, g,
+                                     {GameListModel::IsFavoriteRole});
+        }
         emit gamesChanged();
       }
 
@@ -1354,6 +1596,8 @@ QString GameManager::guessTitleFromExecutable(const QString &exePath) const {
         QString srcDir;
         if (!g.epicInstallDir.isEmpty()) {
           srcDir = QDir::cleanPath(g.epicInstallDir);
+        } else if (!g.gogInstallDir.isEmpty()) {
+          srcDir = QDir::cleanPath(g.gogInstallDir);
         } else {
           const QString exeDir = QDir::cleanPath(QFileInfo(g.executablePath).absolutePath());
           const QString workDir = QDir::cleanPath(g.workingDirectory);
@@ -1502,6 +1746,9 @@ QString GameManager::guessTitleFromExecutable(const QString &exePath) const {
                   upd.workingDirectory = remap(upd.workingDirectory);
                   if (!upd.epicInstallDir.isEmpty()) {
                     upd.epicInstallDir = dstDir;
+                  }
+                  if (!upd.gogInstallDir.isEmpty()) {
+                    upd.gogInstallDir = dstDir;
                   }
                   self->m_db->saveGame(upd);
                   self->m_model->reload();

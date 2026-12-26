@@ -7,6 +7,7 @@ Page {
     id: page
 
     signal gameDetailsRequested(string gameId, string epicAppName)
+    signal storeGameRequested(string storeType, string storeItemId)
     signal settingsRequested()
     signal winetricksRequested(string prefixId, string title)
     property string activeSection: "library"
@@ -31,7 +32,10 @@ Page {
     }
 
     function isAnyModalOpen() {
-        return page.isAddGameOpen || page.externalModalOpen || (topBar.visible && topBar.isAddMenuOpen)
+        return page.isAddGameOpen
+            || page.externalModalOpen
+            || (topBar.visible && topBar.isAddMenuOpen)
+            || Boolean(page.activeSection === "epic" && epicLoader.item && typeof epicLoader.item.isAnyModalOpen === "function" && epicLoader.item.isAnyModalOpen())
     }
 
     function isTextInputActive() {
@@ -252,7 +256,7 @@ Page {
                     anchors.fill: parent
                     active: page.activeSection === "epic"
                     visible: active
-                    source: active ? Qt.resolvedUrl("../pages/EpicLibraryView.qml") : ""
+                    source: active ? Qt.resolvedUrl("../pages/StoresView.qml") : ""
                     onLoaded: {
                         if (item) {
                             item.columnReferenceWidth = Qt.binding(function() { return Math.max(1, page.width - 220 - 64) })
@@ -267,6 +271,9 @@ Page {
                     target: epicLoader.item
                     function onGameDetailsRequested(gameId, epicAppName) {
                         page.gameDetailsRequested(gameId, epicAppName)
+                    }
+                    function onStoreGameRequested(storeType, storeItemId) {
+                        page.storeGameRequested(storeType, storeItemId)
                     }
                     function onFocusSidebarRequested() { sidebar.forceActiveFocus() }
                 }

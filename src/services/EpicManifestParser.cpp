@@ -552,17 +552,44 @@ bool EpicManifestParser::parseJson(const QByteArray& rawBytes, EpicManifest& out
         return false;
     }
     const QJsonObject root = doc.object();
+    auto decodeBlobInt = [](const QString& blob, quint64& out) -> bool {
+        if (blob.size() < 3 || (blob.size() % 3) != 0) return false;
+        quint64 val = 0;
+        const int maxChars = qMin<int>(blob.size(), 24);
+        for (int i = 0; i + 2 < maxChars; i += 3) {
+            bool ok = false;
+            const quint64 b = blob.mid(i, 3).toULongLong(&ok);
+            if (!ok || b > 255u) return false;
+            val |= (b << ((i / 3) * 8));
+        }
+        out = val;
+        return true;
+    };
+
     const QString verStr = root.value(QStringLiteral("ManifestFileVersion")).toString();
     if (!verStr.isEmpty()) {
-        bool ok = false;
-        const int v = verStr.toInt(&ok);
-        if (ok) outManifest.featureLevel = v;
+        if (verStr.size() == 12) {
+            quint64 vBlob = 0;
+            outManifest.featureLevel = decodeBlobInt(verStr, vBlob) ? static_cast<int>(vBlob) : 13;
+        } else {
+            bool ok = false;
+            const int v = verStr.toInt(&ok);
+            if (ok) outManifest.featureLevel = v;
+        }
     } else {
         outManifest.featureLevel = root.value(QStringLiteral("ManifestFileVersion")).toInt(18);
     }
 
     outManifest.isFileData = root.value(QStringLiteral("bIsFileData")).toBool(false);
-    outManifest.appId = static_cast<quint32>(root.value(QStringLiteral("AppID")).toString().toUInt());
+    {
+        const QString appIdStr = root.value(QStringLiteral("AppID")).toString();
+        if (appIdStr.size() == 12) {
+            quint64 aid = 0;
+            outManifest.appId = decodeBlobInt(appIdStr, aid) ? static_cast<quint32>(aid) : 0;
+        } else {
+            outManifest.appId = static_cast<quint32>(appIdStr.toUInt());
+        }
+    }
     outManifest.appName = root.value(QStringLiteral("AppNameString")).toString();
     outManifest.buildVersion = root.value(QStringLiteral("BuildVersionString")).toString();
     outManifest.launchExe = root.value(QStringLiteral("LaunchExeString")).toString();
@@ -577,19 +604,6 @@ bool EpicManifestParser::parseJson(const QByteArray& rawBytes, EpicManifest& out
     const QJsonObject groupObj = root.value(QStringLiteral("DataGroupList")).toObject();
     const QJsonObject sizeObj = root.value(QStringLiteral("ChunkFilesizeList")).toObject();
 
-    auto decodeBlobInt = [](const QString& blob, int strideChars, quint64& out) -> bool {
-        if (blob.size() < strideChars) return false;
-        quint64 val = 0;
-        for (int i = 0; i + 2 < blob.size() && i < 24; i += 3) {
-            bool ok = false;
-            const quint64 b = blob.mid(i, 3).toULongLong(&ok);
-            if (!ok) return false;
-            val = (val << 8) | (b & 0xFFu);
-        }
-        out = val;
-        return true;
-    };
-
     qint64 totalDl = 0;
     for (auto it = hashObj.constBegin(); it != hashObj.constEnd(); ++it) {
         const QString guid = it.key().toUpper();
@@ -597,10 +611,17 @@ bool EpicManifestParser::parseJson(const QByteArray& rawBytes, EpicManifest& out
         info.guid = guid;
 
         const QString hStr = it.value().toString();
-        bool hexOk = false;
-        info.hash = hStr.toULongLong(&hexOk, 16);
-        if (!hexOk) {
-            decodeBlobInt(hStr, 3, info.hash);
+        if (hStr.size() == 24) {
+            if (!decodeBlobInt(hStr, info.hash)) {
+                bool hexOk = false;
+                info.hash = hStr.toULongLong(&hexOk, 16);
+            }
+        } else {
+            bool hexOk = false;
+            info.hash = hStr.toULongLong(&hexOk, 16);
+            if (!hexOk) {
+                decodeBlobInt(hStr, info.hash);
+            }
         }
 
         const QString shaHex = shaObj.value(it.key()).toString();
@@ -610,15 +631,19 @@ bool EpicManifestParser::parseJson(const QByteArray& rawBytes, EpicManifest& out
 
         info.groupNum = static_cast<quint8>(groupObj.value(it.key()).toString().toUInt());
         const QString fsStr = sizeObj.value(it.key()).toString();
-        bool fsOk = false;
-        info.fileSize = fsStr.toLongLong(&fsOk);
-        if (!fsOk) {
-            quint64 fsVal = 0;
-            if (decodeBlobInt(fsStr, 3, fsVal)) {
+        quint64 fsVal = 0;
+        if (fsStr.size() == 24 && decodeBlobInt(fsStr, fsVal)) {
+            info.fileSize = static_cast<qint64>(fsVal);
+        } else {
+            bool fsOk = false;
+            info.fileSize = fsStr.toLongLong(&fsOk);
+            if (!fsOk && decodeBlobInt(fsStr, fsVal)) {
                 info.fileSize = static_cast<qint64>(fsVal);
             }
         }
-        totalDl += info.fileSize;
+        if (info.fileSize > 0) {
+            totalDl += info.fileSize;
+        }
         outManifest.chunkIndexByGuid.insert(guid, outManifest.chunks.size());
         outManifest.chunks.append(info);
     }
@@ -661,10 +686,22 @@ bool EpicManifestParser::parseJson(const QByteArray& rawBytes, EpicManifest& out
             const QJsonObject po = pv.toObject();
             EpicChunkPart part;
             part.chunkGuid = po.value(QStringLiteral("Guid")).toString().toUpper();
-            part.offset = static_cast<quint32>(po.value(QStringLiteral("Offset")).toString().toUInt());
-            if (part.offset == 0) part.offset = static_cast<quint32>(po.value(QStringLiteral("Offset")).toInt());
-            part.size = static_cast<quint32>(po.value(QStringLiteral("Size")).toString().toUInt());
-            if (part.size == 0) part.size = static_cast<quint32>(po.value(QStringLiteral("Size")).toInt());
+            const QString offStr = po.value(QStringLiteral("Offset")).toString();
+            const QString szStr = po.value(QStringLiteral("Size")).toString();
+            quint64 offVal = 0;
+            if (offStr.size() == 12 && decodeBlobInt(offStr, offVal)) {
+                part.offset = static_cast<quint32>(offVal);
+            } else {
+                part.offset = static_cast<quint32>(offStr.toUInt());
+                if (part.offset == 0) part.offset = static_cast<quint32>(po.value(QStringLiteral("Offset")).toInt());
+            }
+            quint64 szVal = 0;
+            if (szStr.size() == 12 && decodeBlobInt(szStr, szVal)) {
+                part.size = static_cast<quint32>(szVal);
+            } else {
+                part.size = static_cast<quint32>(szStr.toUInt());
+                if (part.size == 0) part.size = static_cast<quint32>(po.value(QStringLiteral("Size")).toInt());
+            }
             fm.chunkParts.append(part);
             fSize += static_cast<qint64>(part.size);
         }

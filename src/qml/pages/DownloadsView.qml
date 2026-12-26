@@ -475,7 +475,8 @@ Item {
                                         size: 20
                                         source: {
                                             const k = String(model.kind || "")
-                                            if (k.indexOf("epic") === 0) return "qrc:/tsuki_app/icons/nav/epic-filled.svg"
+                                            if (k.indexOf("epic") === 0) return "qrc:/tsuki_app/icons/stores/epic.svg"
+                                            if (k.indexOf("gog") === 0) return "qrc:/tsuki_app/icons/stores/gog.svg"
                                             if (k === "runner") return "qrc:/tsuki_app/icons/nav/runner.svg"
                                             return "qrc:/tsuki_app/icons/actions/download.svg"
                                         }
@@ -690,7 +691,7 @@ Item {
                         }
                         Label {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Downloads from Epic Games, Proton runners, and runtimes appear here."
+                            text: "Downloads from Epic Games, GOG, Proton runners, and runtimes appear here."
                             color: appSettings.textSecColor
                             font.pixelSize: 13
                         }

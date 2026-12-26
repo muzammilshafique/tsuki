@@ -7,6 +7,7 @@
 #include "../src/services/EpicCloudSaveService.h"
 #include "../src/services/EpicManifestParser.h"
 #include "../src/services/EpicService.h"
+#include "../src/services/GogService.h"
 #include "../src/services/GameManager.h"
 #include "../src/services/LaunchPipeline.h"
 #include "../src/services/PrefixManager.h"
@@ -142,8 +143,18 @@ public:
 class TestTsuki : public QObject {
   Q_OBJECT
 
+private:
+  QTemporaryDir m_settingsDir;
+
 private slots:
-  void initTestCase() { AppSettings::registerApplicationFonts(); }
+  void initTestCase() {
+    AppSettings::registerApplicationFonts();
+    QVERIFY(m_settingsDir.isValid());
+    const QString isoDir = m_settingsDir.path();
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, isoDir);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, isoDir);
+  }
 
   void testDatabaseCrudAndPlaytime() {
     QTemporaryDir tmpDir;
@@ -4035,7 +4046,7 @@ private slots:
     const QVariantList navModel = sidebarObj->property("navModel").toList();
     QVERIFY(navModel.size() >= 3);
     QCOMPARE(navModel.at(2).toMap().value(QStringLiteral("name")).toString(),
-             QStringLiteral("Epic Games"));
+             QStringLiteral("Stores"));
     QCOMPARE(navModel.at(2).toMap().value(QStringLiteral("section")).toString(),
              QStringLiteral("epic"));
     for (const QVariant &v : navModel) {
@@ -6098,6 +6109,34 @@ private slots:
     QVERIFY(refreshedEpicItem.has_value());
     QVERIFY(refreshedEpicItem->coverPath.isEmpty());
 
+    // Verify GOG artwork cache stats and clearing
+    const QString gogThumbDir =
+        AppSettings::artworkDir() + QStringLiteral("/gog_123456");
+    const QString gogCover = gogThumbDir + QStringLiteral("/cover.jpg");
+    const QString gogBanner = gogThumbDir + QStringLiteral("/banner.jpg");
+    writeDummyFile(gogCover, QByteArray(1024, 'g'));
+    writeDummyFile(gogBanner, QByteArray(2048, 'b'));
+    GogLibraryItem gogItem;
+    gogItem.gameId = QStringLiteral("123456");
+    gogItem.title = QStringLiteral("Test GOG Game");
+    gogItem.coverUrl = QStringLiteral("https://images.gog-statics.com/test.jpg");
+    gogItem.coverPath = gogCover;
+    gogItem.bannerPath = gogBanner;
+    QVERIFY(db.saveGogLibraryItem(gogItem));
+
+    const QVariantMap gogStatsBefore = ui.getStorageCleaningStats();
+    QVERIFY(gogStatsBefore.value(QStringLiteral("gogArtworkBytes")).toLongLong() >= 3072);
+    QVERIFY(gogStatsBefore.value(QStringLiteral("gogArtworkFiles")).toInt() >= 2);
+
+    ui.clearGogArtworkCache();
+    QVERIFY(!QFileInfo::exists(gogCover));
+    QVERIFY(!QFileInfo::exists(gogBanner));
+    QVERIFY(QFileInfo::exists(activeCover));
+    const auto refreshedGogItem = db.getGogLibraryItem(QStringLiteral("123456"));
+    QVERIFY(refreshedGogItem.has_value());
+    QVERIFY(refreshedGogItem->coverPath.isEmpty());
+    QVERIFY(refreshedGogItem->bannerPath.isEmpty());
+
     // 3. Non-Epic game must NOT get anti-cheat env vars or Online/Anti-Cheat
     // tab in GameDetailPage
     const QString fakeEacDir =
@@ -7047,7 +7086,8 @@ private slots:
     ControllerManager ctrlMgr(&db, &settings);
     DiagnosticsManager diagMgr(&db, &settings, &runnerMgr, &prefixMgr);
     // Pre-seed a dummy winetricks binary inside tmpDir so WinetricksManager
-    // does not enqueue a background GitHub download during offline/CI test runs.
+    // does not enqueue a background GitHub download during offline/CI test
+    // runs.
     QVERIFY(QDir().mkpath(AppSettings::toolsDir()));
     {
       QFile dummyWt(AppSettings::toolsDir() + QStringLiteral("/winetricks"));
@@ -7727,7 +7767,8 @@ private slots:
       QCOMPARE(btnRing->height() - btnBg->height(), 10.0);
     }
 
-    // 12. EpicLibraryView grid: Hold Enter and Hold Gamepad A/Cross open options menu;
+    // 12. EpicLibraryView grid: Hold Enter and Hold Gamepad A/Cross open
+    // options menu;
     //     quick tap opens game details
     {
       EpicLibraryItem eItem;
@@ -7738,8 +7779,9 @@ private slots:
       QVERIFY(db.saveEpicLibraryItems({eItem}));
       epicSvc.libraryModel()->reload();
 
-      QQmlComponent epicComp(&engine, resolveQmlUrl(QStringLiteral(
-                                          "src/qml/pages/EpicLibraryView.qml")));
+      QQmlComponent epicComp(
+          &engine,
+          resolveQmlUrl(QStringLiteral("src/qml/pages/EpicLibraryView.qml")));
       QVERIFY2(epicComp.isReady(), qPrintable(epicComp.errorString()));
       std::unique_ptr<QQuickItem> epicView(
           qobject_cast<QQuickItem *>(epicComp.create()));
@@ -7761,7 +7803,8 @@ private slots:
       QSignalSpy detailsSpy(epicView.get(),
                             SIGNAL(gameDetailsRequested(QString, QString)));
 
-      // 12a. Hold Enter for 520ms -> opens options menu; releasing Enter keeps menu open
+      // 12a. Hold Enter for 520ms -> opens options menu; releasing Enter keeps
+      // menu open
       QTest::keyPress(&win, Qt::Key_Return);
       QTest::qWait(520);
       QCOMPARE(curCell->property("isMenuOpen").toBool(), true);
@@ -7775,7 +7818,8 @@ private slots:
       QCoreApplication::processEvents();
       QCOMPARE(curCell->property("isMenuOpen").toBool(), false);
 
-      // 12b. Hold Gamepad A / Cross -> opens options menu; releasing A keeps menu open
+      // 12b. Hold Gamepad A / Cross -> opens options menu; releasing A keeps
+      // menu open
       win.requestActivate();
       QCoreApplication::processEvents();
       ctrlMgr.handleButtonPress(SDL_CONTROLLER_BUTTON_A);
@@ -7796,6 +7840,398 @@ private slots:
       QCoreApplication::processEvents();
       QCOMPARE(curCell->property("isMenuOpen").toBool(), false);
       QCOMPARE(detailsSpy.count(), 1);
+    }
+  }
+
+  void testGogHelpersAndExecutableDetection() {
+    // 1. Directory name sanitization
+    QCOMPARE(GogService::sanitizeDirName(QStringLiteral("Cyberpunk: 2077 / Phantom*")),
+             QStringLiteral("Cyberpunk_ 2077 _ Phantom_"));
+    QCOMPARE(GogService::sanitizeDirName(QStringLiteral(".."),
+                                         QStringLiteral("GOG_99")),
+             QStringLiteral("GOG_99"));
+    QCOMPARE(GogService::sanitizeDirName(QStringLiteral("  ...Game Name...  ")),
+             QStringLiteral("Game Name"));
+
+    // 2. CDN filename extraction (preserves multi-part .exe/.bin names)
+    QCOMPARE(GogService::extractFilenameFromUrl(
+                 QUrl(QStringLiteral(
+                     "https://gog-cdn-fastly.gog.com/token/setup_witcher_3-1.bin?exp=123")),
+                 QStringLiteral("fallback.bin")),
+             QStringLiteral("setup_witcher_3-1.bin"));
+    QCOMPARE(GogService::extractFilenameFromUrl(
+                 QUrl(QStringLiteral("https://example.com/download/")),
+                 QStringLiteral("gog_42_setup.exe")),
+             QStringLiteral("gog_42_setup.exe"));
+
+    // 3. Auth code & image URL helpers
+    QCOMPARE(GogService::extractAuthCode(QStringLiteral(
+                 "https://embed.gog.com/on_login_success?origin=client&code=abc123xyz")),
+             QStringLiteral("abc123xyz"));
+    QCOMPARE(GogService::normalizeImageUrl(
+                 QStringLiteral("//images.gog-statics.com/sample")),
+             QStringLiteral(
+                 "https://images.gog-statics.com/sample_product_card_v2_mobile_slider_639.jpg"));
+
+    // 4. Windows executable detection via goggame-<id>.info primary FileTask
+    QTemporaryDir winDir;
+    QVERIFY(winDir.isValid());
+    const QString appDir = winDir.filePath(QStringLiteral("app"));
+    const QString binDir = appDir + QStringLiteral("/bin/x64");
+    QVERIFY(QDir().mkpath(binDir));
+    const QString realExe = binDir + QStringLiteral("/witcher3.exe");
+    {
+      QFile f(realExe);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("MZ");
+    }
+    {
+      QFile info(appDir + QStringLiteral("/goggame-1207664643.info"));
+      QVERIFY(info.open(QIODevice::WriteOnly));
+      info.write(
+          "{\"gameId\":\"1207664643\",\"playTasks\":["
+          "{\"type\":\"URLTask\",\"link\":\"https://gog.com\"},"
+          "{\"type\":\"FileTask\",\"isPrimary\":true,"
+          "\"path\":\"bin\\\\x64\\\\witcher3.exe\",\"workingDir\":\"bin\\\\x64\"}"
+          "]}");
+    }
+    const auto winTarget = GogService::findGogWindowsExecutable(
+        winDir.path(), QStringLiteral("1207664643"));
+    QCOMPARE(winTarget.executablePath, QDir::cleanPath(realExe));
+    QCOMPARE(winTarget.workingDirectory, QDir::cleanPath(binDir));
+
+    // 5. Fallback Windows exe scan skips .installers, unins*, vcredist*
+    QTemporaryDir fbDir;
+    QVERIFY(fbDir.isValid());
+    QVERIFY(QDir().mkpath(fbDir.filePath(QStringLiteral(".installers"))));
+    QVERIFY(QDir().mkpath(fbDir.filePath(QStringLiteral("_CommonRedist"))));
+    auto touchFile = [](const QString &path, int bytes) {
+      QFile f(path);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write(QByteArray(bytes, 'x'));
+    };
+    touchFile(fbDir.filePath(QStringLiteral(".installers/setup_game.exe")), 9000);
+    touchFile(fbDir.filePath(QStringLiteral("_CommonRedist/vcredist_x64.exe")), 8000);
+    touchFile(fbDir.filePath(QStringLiteral("unins000.exe")), 7000);
+    const QString mainExe = fbDir.filePath(QStringLiteral("MyGame.exe"));
+    touchFile(mainExe, 2048);
+    const auto fbTarget = GogService::findGogWindowsExecutable(fbDir.path());
+    QCOMPARE(fbTarget.executablePath, QDir::cleanPath(mainExe));
+
+    // 6. Linux MojoSetup extracted start.sh detection
+    QTemporaryDir linDir;
+    QVERIFY(linDir.isValid());
+    const QString noarchDir = linDir.filePath(QStringLiteral("data/noarch"));
+    QVERIFY(QDir().mkpath(noarchDir));
+    const QString startSh = noarchDir + QStringLiteral("/start.sh");
+    touchFile(startSh, 64);
+    const auto linTarget = GogService::findGogLinuxExecutable(linDir.path());
+    QCOMPARE(linTarget.executablePath, QDir::cleanPath(startSh));
+    QCOMPARE(linTarget.workingDirectory, QDir::cleanPath(noarchDir));
+  }
+
+  void testSystemAccentPropagation() {
+    QTemporaryDir fakeHome;
+    QVERIFY(fakeHome.isValid());
+    const QString kdeDir = fakeHome.filePath(QStringLiteral(".config"));
+    QVERIFY(QDir().mkpath(kdeDir));
+    {
+      QFile f(kdeDir + QStringLiteral("/kdeglobals"));
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      // Bright yellow system accent -> onPrimary must be dark, not white!
+      f.write("[Colors:Selection]\nBackgroundNormal=255,240,80\n");
+    }
+
+    const QByteArray prevHome = qgetenv("HOME");
+    qputenv("HOME", fakeHome.path().toUtf8());
+    auto restoreHome = qScopeGuard([&prevHome]() {
+      if (prevHome.isNull())
+        qunsetenv("HOME");
+      else
+        qputenv("HOME", prevHome);
+    });
+
+    AppSettings settings;
+    settings.setThemeMode(0); // Dark
+    settings.setAccentColor(QColor(QStringLiteral("#d71920"))); // Red custom
+    QCOMPARE(settings.useSystemAccent(), false);
+    QCOMPARE(settings.onPrimary(), QColor(QStringLiteral("#ffffff")));
+    const QColor redSec = settings.secondaryContainer();
+
+    // Switching to system accent must update accentColor, onPrimary, and secondaryContainer
+    settings.setUseSystemAccent(true);
+    QCOMPARE(settings.useSystemAccent(), true);
+    QCOMPARE(settings.accentColor(), QColor(255, 240, 80));
+    QVERIFY2(settings.onPrimary().lightnessF() < 0.3,
+             "onPrimary must use dark ink on bright yellow system accent");
+    QVERIFY2(settings.secondaryContainer() != redSec,
+             "secondaryContainer must derive from system accent, not stale m_accentColor");
+  }
+
+  void testEpicJsonManifestBlobDecoding() {
+    // ManifestFileVersion "018000000000" -> LE [18, 0, 0, 0] = 18
+    // AppID "001002000000" -> LE [1, 2, 0, 0] = 513
+    // ChunkFilesize "000004000000000000000000" -> LE [0, 4, 0, ...] = 1024
+    // Offset "000000000000" -> 0, Size "000004000000" -> 1024
+    const QByteArray json =
+        "{"
+        "\"ManifestFileVersion\":\"018000000000\","
+        "\"bIsFileData\":false,"
+        "\"AppID\":\"001002000000\","
+        "\"AppNameString\":\"TestBlobApp\","
+        "\"BuildVersionString\":\"1.0.0\","
+        "\"LaunchExeString\":\"game.exe\","
+        "\"ChunkHashList\":{\"00000000000000000000000000000001\":\"001000000000000000000000\"},"
+        "\"DataGroupList\":{\"00000000000000000000000000000001\":\"0\"},"
+        "\"ChunkFilesizeList\":{\"00000000000000000000000000000001\":\"000004000000000000000000\"},"
+        "\"FileManifestList\":[{"
+        "\"Filename\":\"game.exe\","
+        "\"FileChunkParts\":[{"
+        "\"Guid\":\"00000000000000000000000000000001\","
+        "\"Offset\":\"000000000000\","
+        "\"Size\":\"000004000000\""
+        "}]"
+        "}]"
+        "}";
+    EpicManifest m;
+    QString err;
+    QVERIFY2(EpicManifestParser::parse(json, m, &err), qPrintable(err));
+    QCOMPARE(m.featureLevel, 18);
+    QCOMPARE(m.appId, static_cast<quint32>(513));
+    QCOMPARE(m.chunks.size(), 1);
+    QCOMPARE(m.chunks.at(0).hash, static_cast<quint64>(1));
+    QCOMPARE(m.chunks.at(0).fileSize, static_cast<qint64>(1024));
+    QCOMPARE(m.totalDownloadSize, static_cast<qint64>(1024));
+    QCOMPARE(m.totalInstallSize, static_cast<qint64>(1024));
+    QCOMPARE(m.files.size(), 1);
+    QCOMPARE(m.files.at(0).chunkParts.at(0).offset, static_cast<quint32>(0));
+    QCOMPARE(m.files.at(0).chunkParts.at(0).size, static_cast<quint32>(1024));
+  }
+
+  void testGogHighFixesAndAccentSettings() {
+    // 1. Verify fresh AppSettings defaults: System theme (2) & System Accent (true)
+    {
+      QTemporaryDir freshSettingsDir;
+      QVERIFY(freshSettingsDir.isValid());
+      QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                         freshSettingsDir.path());
+      QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                         freshSettingsDir.path());
+      auto restoreSettingsPath = qScopeGuard([this]() {
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           m_settingsDir.path());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                           m_settingsDir.path());
+      });
+      AppSettings freshSettings;
+      QCOMPARE(freshSettings.themeMode(), 2);
+      QCOMPARE(freshSettings.useSystemAccent(), true);
+    }
+
+    // 2. Verify DB allows flipping has_windows 1->0 and is_hidden 1->0
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    DatabaseManager db(tmpDir.filePath(QStringLiteral("high_fixes.db")));
+    QVERIFY(db.initialize());
+
+    GogLibraryItem item;
+    item.gameId = QStringLiteral("777001");
+    item.title = QStringLiteral("Linux Native GOG Title");
+    item.hasWindowsBuild = true;
+    item.hasLinuxBuild = false;
+    item.isHidden = true;
+    QVERIFY(db.saveGogLibraryItem(item));
+
+    item.hasWindowsBuild = false;
+    item.hasLinuxBuild = true;
+    item.isHidden = false;
+    QVERIFY(db.saveGogLibraryItem(item));
+
+    const auto loaded = db.getGogLibraryItem(QStringLiteral("777001"));
+    QVERIFY(loaded.has_value());
+    QCOMPARE(loaded->hasWindowsBuild, false);
+    QCOMPARE(loaded->hasLinuxBuild, true);
+    QCOMPARE(loaded->isHidden, false);
+
+    // 3. Verify GameManager::removeGame deletes gogInstallDir when deleteGameFiles=true
+    //    and GameListModel::applyVisibleGamesDiff detects gogStoreUrl updates
+    const QByteArray prevDataHome = qgetenv("XDG_DATA_HOME");
+    qputenv("XDG_DATA_HOME", tmpDir.path().toUtf8());
+    auto restoreDataHome = qScopeGuard([&prevDataHome]() {
+      if (prevDataHome.isNull())
+        qunsetenv("XDG_DATA_HOME");
+      else
+        qputenv("XDG_DATA_HOME", prevDataHome);
+    });
+
+    AppSettings settings;
+    DownloadManager dlMgr;
+    dlMgr.setAppSettings(&settings);
+    dlMgr.setDatabaseManager(&db);
+    RunnerManager runnerMgr(&db, &settings, &dlMgr);
+    PrefixManager prefixMgr(&db, &settings, &runnerMgr);
+    SteamGridDbService sgdb(&settings, &dlMgr);
+    ControllerManager ctrlMgr(&db, &settings);
+    DiagnosticsManager diagMgr(&db, &settings, &runnerMgr, &prefixMgr);
+    QVERIFY(QDir().mkpath(AppSettings::toolsDir()));
+    {
+      QFile dummyWt(AppSettings::toolsDir() + QStringLiteral("/winetricks"));
+      QVERIFY(dummyWt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      dummyWt.write("#!/bin/sh\n");
+    }
+    WinetricksManager wtMgr(&db, &settings, &runnerMgr, &dlMgr);
+    LaunchPipeline launchPipe(&db, &settings, &runnerMgr, &prefixMgr, &ctrlMgr,
+                              &diagMgr);
+    GameManager gameMgr(&db, &settings, &runnerMgr, &prefixMgr, &sgdb,
+                        &launchPipe);
+
+    const QString gogDir = tmpDir.filePath(QStringLiteral("GOG_Game_To_Remove"));
+    QVERIFY(QDir().mkpath(gogDir));
+    const QString gogExe = gogDir + QStringLiteral("/start.sh");
+    {
+      QFile f(gogExe);
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("#!/bin/sh\n");
+    }
+
+    const QString gameId = gameMgr.registerGogGame(
+        QStringLiteral("777001"), QStringLiteral("Linux Native GOG Title"),
+        gogExe, gogDir, QStringLiteral("linux"),
+        QStringLiteral("https://www.gog.com/en/game/old_slug"));
+    QVERIFY(!gameId.isEmpty());
+    QVERIFY(QDir(gogDir).exists());
+
+    // Updating gogStoreUrl via registerGogGame must trigger dataChanged in model diff
+    QSignalSpy dataChangedSpy(gameMgr.model(), &QAbstractItemModel::dataChanged);
+    gameMgr.registerGogGame(
+        QStringLiteral("777001"), QStringLiteral("Linux Native GOG Title"),
+        gogExe, gogDir, QStringLiteral("linux"),
+        QStringLiteral("https://www.gog.com/en/game/new_slug"));
+    QVERIFY(dataChangedSpy.count() >= 1);
+    QCOMPARE(gameMgr.model()->data(gameMgr.model()->index(0, 0),
+                                   GameListModel::StoreUrlRole)
+                 .toString(),
+             QStringLiteral("https://www.gog.com/en/game/new_slug"));
+
+    // Uninstall with deleteGameFiles=true must delete gogInstallDir from disk
+    QVERIFY(gameMgr.removeGame(gameId, false, true));
+    QVERIFY(!QDir(gogDir).exists());
+
+    // 4. Verify GogLibraryView.qml & RemoveGameDialog.qml compile cleanly
+    QQmlEngine engine;
+    GogService gogSvc(&db, &settings);
+    gogSvc.setDownloadManager(&dlMgr);
+    gogSvc.setGameManager(&gameMgr);
+    EpicService epicSvc(&db, &settings, &runnerMgr, &prefixMgr, &sgdb);
+    epicSvc.setDownloadManager(&dlMgr);
+    epicSvc.setGameManager(&gameMgr);
+    EpicCloudSaveService cloudSvc(&db, &settings, &prefixMgr, &epicSvc);
+    UmuIdResolver umu(&db, &settings);
+    UiController ui(&db, &settings, &dlMgr, &runnerMgr, &prefixMgr, &wtMgr,
+                    &ctrlMgr, &sgdb, &launchPipe, &diagMgr, &gameMgr, &epicSvc,
+                    &cloudSvc, &umu);
+    ui.setGogService(&gogSvc);
+    engine.rootContext()->setContextProperty(QStringLiteral("appSettings"),
+                                             &settings);
+    engine.rootContext()->setContextProperty(QStringLiteral("uiController"),
+                                             &ui);
+
+    QQmlComponent gogViewComp(
+        &engine,
+        resolveQmlUrl(QStringLiteral("src/qml/pages/GogLibraryView.qml")));
+    QVERIFY2(gogViewComp.isReady(), qPrintable(gogViewComp.errorString()));
+
+    QQmlComponent removeDlgComp(
+        &engine,
+        resolveQmlUrl(QStringLiteral("src/qml/components/RemoveGameDialog.qml")));
+    QVERIFY2(removeDlgComp.isReady(), qPrintable(removeDlgComp.errorString()));
+
+    // 5. Verify SettingsPage hides accent pills & shows live swatch dot when useSystemAccent is ON
+    QQmlComponent settingsComp(
+        &engine,
+        resolveQmlUrl(QStringLiteral("src/qml/pages/SettingsPage.qml")));
+    QVERIFY2(settingsComp.isReady(), qPrintable(settingsComp.errorString()));
+    std::unique_ptr<QObject> settingsObj(settingsComp.create());
+    QVERIFY(settingsObj != nullptr);
+
+    auto *accentPillsTile =
+        settingsObj->findChild<QQuickItem *>(QStringLiteral("accentPillsTile"));
+    auto *swatchDot = settingsObj->findChild<QQuickItem *>(
+        QStringLiteral("systemAccentSwatchDot"));
+    QVERIFY(accentPillsTile != nullptr);
+    QVERIFY(swatchDot != nullptr);
+
+    settings.setUseSystemAccent(true);
+    QCoreApplication::processEvents();
+    QCOMPARE(accentPillsTile->isVisible(), false);
+    QCOMPARE(swatchDot->isVisible(), true);
+
+    settings.setUseSystemAccent(false);
+    QCoreApplication::processEvents();
+    QCOMPARE(accentPillsTile->isVisible(), true);
+    QCOMPARE(swatchDot->isVisible(), false);
+
+    // 6. Verify cleanupCancelledInstallDir removes empty install dir + .installers
+    //    but preserves non-empty directories containing user files
+    {
+      const QString emptyGameDir = tmpDir.filePath(QStringLiteral("Cancelled_Stasis"));
+      const QString emptyInstDir = emptyGameDir + QStringLiteral("/.installers");
+      QVERIFY(QDir().mkpath(emptyInstDir));
+      {
+        QFile f(emptyInstDir + QStringLiteral("/setup_stasis-1.bin"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("partial");
+      }
+      GogService::cleanupCancelledInstallDir(emptyGameDir);
+      QVERIFY(!QDir(emptyInstDir).exists());
+      QVERIFY(!QDir(emptyGameDir).exists());
+
+      const QString sharedDir = tmpDir.filePath(QStringLiteral("Shared_Folder"));
+      const QString sharedInstDir = sharedDir + QStringLiteral("/.installers");
+      QVERIFY(QDir().mkpath(sharedInstDir));
+      {
+        QFile f1(sharedInstDir + QStringLiteral("/setup.exe"));
+        QVERIFY(f1.open(QIODevice::WriteOnly));
+        f1.write("partial");
+        QFile f2(sharedDir + QStringLiteral("/user_file.txt"));
+        QVERIFY(f2.open(QIODevice::WriteOnly));
+        f2.write("keep");
+      }
+      GogService::cleanupCancelledInstallDir(sharedDir);
+      QVERIFY(!QDir(sharedInstDir).exists());
+      QVERIFY(QDir(sharedDir).exists());
+      QVERIFY(QFileInfo::exists(sharedDir + QStringLiteral("/user_file.txt")));
+    }
+
+    // 7. Verify StoresView.qml (Hold-to-Sign-Out + isAnyModalOpen), StoreGamePage.qml,
+    //    and GamePosterCard.qml compile & instantiate cleanly
+    {
+      QQmlComponent storesComp(
+          &engine,
+          resolveQmlUrl(QStringLiteral("src/qml/pages/StoresView.qml")));
+      QVERIFY2(storesComp.isReady(), qPrintable(storesComp.errorString()));
+      std::unique_ptr<QObject> storesObj(storesComp.create());
+      QVERIFY(storesObj != nullptr);
+      QVERIFY(storesObj->findChild<QQuickItem *>(
+                  QStringLiteral("storesAccountPill")) != nullptr);
+      QVERIFY(storesObj->findChild<QQuickItem *>(
+                  QStringLiteral("signOutHoldButton")) != nullptr);
+
+      QVariant modalBefore;
+      QVERIFY(QMetaObject::invokeMethod(storesObj.get(), "isAnyModalOpen",
+                                        Q_RETURN_ARG(QVariant, modalBefore)));
+      QCOMPARE(modalBefore.toBool(), false);
+
+      QQmlComponent storePageComp(
+          &engine,
+          resolveQmlUrl(QStringLiteral("src/qml/pages/StoreGamePage.qml")));
+      QVERIFY2(storePageComp.isReady(), qPrintable(storePageComp.errorString()));
+
+      QQmlComponent posterCardComp(
+          &engine,
+          resolveQmlUrl(QStringLiteral("src/qml/components/GamePosterCard.qml")));
+      QVERIFY2(posterCardComp.isReady(),
+               qPrintable(posterCardComp.errorString()));
     }
   }
 };

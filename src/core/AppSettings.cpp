@@ -3,14 +3,26 @@
 #include "Models.h"
 #include "SecretStore.h"
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPalette>
 #include <QStyleHints>
 #include <QUrl>
+#ifdef TSUKI_HAS_DBUS
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusVariant>
+#endif
 #include <algorithm>
 #include <cmath>
 
@@ -47,6 +59,9 @@ AppSettings::AppSettings(QObject *parent)
   if (!m_accentColor.isValid()) {
     m_accentColor = QColor(QStringLiteral("#d71920"));
   }
+  m_useSystemAccent =
+      m_settings.value(QStringLiteral("appearance/useSystemAccent"), true)
+          .toBool();
   m_tagColorLinux =
       QColor(m_settings
                  .value(QStringLiteral("appearance/tagColorLinux"),
@@ -89,6 +104,7 @@ AppSettings::AppSettings(QObject *parent)
                        }
                      });
   }
+  initSystemColorSchemeMonitor();
   m_sidebarCollapsed =
       m_settings.value(QStringLiteral("appearance/sidebarCollapsed"), false)
           .toBool();
@@ -127,6 +143,7 @@ AppSettings::AppSettings(QObject *parent)
   const QString defaultPrefixes = dataDir() + QStringLiteral("/prefixes");
   const QString defaultRunners = dataDir() + QStringLiteral("/runners");
   const QString defaultEpicGames = QDir::homePath() + QStringLiteral("/Games/Epic");
+  const QString defaultGogGames = QDir::homePath() + QStringLiteral("/Games/GOG");
   QDir().mkpath(defaultPrefixes);
   QDir().mkpath(defaultRunners);
 
@@ -144,6 +161,10 @@ AppSettings::AppSettings(QObject *parent)
   m_defaultEpicInstallLocation =
       m_settings
           .value(QStringLiteral("defaults/epicInstallLocation"), defaultEpicGames)
+          .toString();
+  m_defaultGogInstallLocation =
+      m_settings
+          .value(QStringLiteral("defaults/gogInstallLocation"), defaultGogGames)
           .toString();
   QDir().mkpath(m_defaultPrefixLocation);
   QDir().mkpath(m_defaultRunnerLocation);
@@ -241,6 +262,10 @@ AppSettings::AppSettings(QObject *parent)
   m_autoFetchEpicArtwork =
       m_settings
           .value(QStringLiteral("integrations/autoFetchEpicArtwork"), true)
+          .toBool();
+  m_autoFetchGogArtwork =
+      m_settings
+          .value(QStringLiteral("integrations/autoFetchGogArtwork"), true)
           .toBool();
   m_logLevel =
       m_settings
@@ -379,10 +404,25 @@ void AppSettings::setSyncSidebarColor(bool sync) {
 }
 
 void AppSettings::setAccentColor(const QColor &c) {
-  if (!c.isValid() || m_accentColor == c)
+  if (!c.isValid())
+    return;
+  if (m_accentColor == c && !m_useSystemAccent)
     return;
   m_accentColor = c;
+  m_useSystemAccent = false;
   m_settings.setValue(QStringLiteral("appearance/accentColor"), c.name());
+  m_settings.setValue(QStringLiteral("appearance/useSystemAccent"), false);
+  emit themeChanged();
+}
+
+void AppSettings::setUseSystemAccent(bool enabled) {
+  if (m_useSystemAccent == enabled)
+    return;
+  m_useSystemAccent = enabled;
+  m_settings.setValue(QStringLiteral("appearance/useSystemAccent"), enabled);
+  if (enabled) {
+    m_systemAccentColor = readSystemAccentColor();
+  }
   emit themeChanged();
 }
 
@@ -424,7 +464,12 @@ bool AppSettings::isEffectiveDark() const {
     return true;
   if (m_themeMode == 1)
     return false;
-  // 2: System
+  // 2: System — prefer XDG Desktop Portal first (canonical on Hyprland/Sway/GNOME/KDE,
+  // even when QT_QPA_PLATFORMTHEME=qt5ct overrides QStyleHints::colorScheme()).
+  if (m_portalColorScheme == 1)
+    return true;
+  if (m_portalColorScheme == 2)
+    return false;
   if (QGuiApplication::styleHints()) {
     const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
     if (scheme != Qt::ColorScheme::Unknown) {
@@ -433,6 +478,180 @@ bool AppSettings::isEffectiveDark() const {
   }
   return true;
 }
+
+QColor AppSettings::readSystemAccentColor() const {
+  // 1. Try qt6ct / qt5ct color scheme Highlight color (index 12 in active_colors)
+  const QString home = QDir::homePath();
+  for (const QString &ctConf : {home + QStringLiteral("/.config/qt6ct/qt6ct.conf"),
+                                home + QStringLiteral("/.config/qt5ct/qt5ct.conf")}) {
+    if (!QFileInfo::exists(ctConf))
+      continue;
+    QSettings ct(ctConf, QSettings::IniFormat);
+    const QString schemePath =
+        ct.value(QStringLiteral("Appearance/color_scheme_path")).toString();
+    if (schemePath.isEmpty() || !QFileInfo::exists(schemePath))
+      continue;
+    QSettings scheme(schemePath, QSettings::IniFormat);
+    const QStringList active =
+        scheme.value(QStringLiteral("ColorScheme/active_colors")).toStringList();
+    if (active.size() > 12) {
+      QColor c(active.at(12).trimmed());
+      if (c.isValid()) {
+        return c;
+      }
+    }
+  }
+
+  // 2. Try KDE kdeglobals [Colors:Selection] BackgroundNormal
+  // Parse directly instead of QSettings::IniFormat because IniFormat escapes ':'
+  // in section headers and splits comma-separated RGB values into QStringList.
+  const QString kdeGlobals = home + QStringLiteral("/.config/kdeglobals");
+  if (QFileInfo::exists(kdeGlobals)) {
+    QFile f(kdeGlobals);
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+      bool inSelectionSection = false;
+      while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QLatin1Char('[')) &&
+            line.endsWith(QLatin1Char(']'))) {
+          inSelectionSection =
+              (line == QLatin1String("[Colors:Selection]"));
+          continue;
+        }
+        if (inSelectionSection &&
+            line.startsWith(QLatin1String("BackgroundNormal="))) {
+          const QStringList parts =
+              line.mid(17).split(QLatin1Char(','), Qt::SkipEmptyParts);
+          if (parts.size() >= 3) {
+            bool okR = false, okG = false, okB = false;
+            const int r = parts[0].trimmed().toInt(&okR);
+            const int g = parts[1].trimmed().toInt(&okG);
+            const int b = parts[2].trimmed().toInt(&okB);
+            if (okR && okG && okB) {
+              const QColor c(r, g, b);
+              if (c.isValid()) {
+                return c;
+              }
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // 3. Fallback to current QPalette Highlight
+  const QColor pal = QGuiApplication::palette().color(QPalette::Highlight);
+  if (pal.isValid()) {
+    return pal;
+  }
+  // 4. Final fallback to Tsuki default red
+  return QColor(QStringLiteral("#d71920"));
+}
+
+void AppSettings::requestPortalColorSchemeAsync() {
+#ifdef TSUKI_HAS_DBUS
+  QDBusMessage msg = QDBusMessage::createMethodCall(
+      QStringLiteral("org.freedesktop.portal.Desktop"),
+      QStringLiteral("/org/freedesktop/portal/desktop"),
+      QStringLiteral("org.freedesktop.portal.Settings"),
+      QStringLiteral("Read"));
+  msg << QStringLiteral("org.freedesktop.appearance")
+      << QStringLiteral("color-scheme");
+  QDBusPendingCall pending = QDBusConnection::sessionBus().asyncCall(msg, 250);
+  auto *watcher = new QDBusPendingCallWatcher(pending, this);
+  connect(watcher, &QDBusPendingCallWatcher::finished, this,
+          [this](QDBusPendingCallWatcher *w) {
+            w->deleteLater();
+            const QDBusPendingReply<QDBusVariant> reply = *w;
+            if (!reply.isValid())
+              return;
+            QVariant v = reply.value().variant();
+            if (v.canConvert<QDBusVariant>()) {
+              v = v.value<QDBusVariant>().variant();
+            }
+            bool ok = false;
+            const uint code = v.toUInt(&ok);
+            if (ok && code <= 2u &&
+                m_portalColorScheme != static_cast<int>(code)) {
+              m_portalColorScheme = static_cast<int>(code);
+              if (m_themeMode == 2) {
+                emit themeChanged();
+              }
+            }
+          });
+#endif
+}
+
+void AppSettings::initSystemColorSchemeMonitor() {
+#ifdef TSUKI_HAS_DBUS
+  requestPortalColorSchemeAsync();
+  QDBusConnection::sessionBus().connect(
+      QStringLiteral("org.freedesktop.portal.Desktop"),
+      QStringLiteral("/org/freedesktop/portal/desktop"),
+      QStringLiteral("org.freedesktop.portal.Settings"),
+      QStringLiteral("SettingChanged"), this,
+      SLOT(onPortalSettingChanged(QString,QString,QDBusVariant)));
+#endif
+  m_systemAccentColor = readSystemAccentColor();
+  auto *watcher = new QFileSystemWatcher(this);
+  auto watchCtScheme = [watcher](const QString &ctConf) {
+    if (!ctConf.endsWith(QLatin1String(".conf")) || !QFileInfo::exists(ctConf))
+      return;
+    QSettings ct(ctConf, QSettings::IniFormat);
+    const QString schemePath =
+        ct.value(QStringLiteral("Appearance/color_scheme_path")).toString();
+    if (!schemePath.isEmpty() && QFileInfo::exists(schemePath) &&
+        !watcher->files().contains(schemePath)) {
+      watcher->addPath(schemePath);
+    }
+  };
+  const QString home = QDir::homePath();
+  for (const QString &ctConf : {home + QStringLiteral("/.config/qt6ct/qt6ct.conf"),
+                                home + QStringLiteral("/.config/qt5ct/qt5ct.conf"),
+                                home + QStringLiteral("/.config/kdeglobals")}) {
+    if (QFileInfo::exists(ctConf)) {
+      watcher->addPath(ctConf);
+      watchCtScheme(ctConf);
+    }
+  }
+  connect(watcher, &QFileSystemWatcher::fileChanged, this,
+          [this, watcher, watchCtScheme](const QString &path) {
+            if (QFileInfo::exists(path) && !watcher->files().contains(path)) {
+              watcher->addPath(path);
+            }
+            watchCtScheme(path);
+            const QColor nextAccent = readSystemAccentColor();
+            if (nextAccent.isValid() && nextAccent != m_systemAccentColor) {
+              m_systemAccentColor = nextAccent;
+              if (m_useSystemAccent) {
+                emit themeChanged();
+              }
+            }
+          });
+}
+
+#ifdef TSUKI_HAS_DBUS
+void AppSettings::onPortalSettingChanged(const QString &ns, const QString &key,
+                                         const QDBusVariant &value) {
+  if (ns != QLatin1String("org.freedesktop.appearance") ||
+      key != QLatin1String("color-scheme")) {
+    return;
+  }
+  QVariant v = value.variant();
+  if (v.canConvert<QDBusVariant>()) {
+    v = v.value<QDBusVariant>().variant();
+  }
+  bool ok = false;
+  const uint code = v.toUInt(&ok);
+  if (ok && code <= 2u && m_portalColorScheme != static_cast<int>(code)) {
+    m_portalColorScheme = static_cast<int>(code);
+    if (m_themeMode == 2) {
+      emit themeChanged();
+    }
+  }
+}
+#endif
 
 QColor AppSettings::bgColor() const {
   if (!m_customBgColor.isEmpty() && QColor::isValidColorName(m_customBgColor)) {
@@ -628,15 +847,16 @@ QColor AppSettings::tonalSurfaceColor(int tier) const {
   const QColor bg = bgColor();
   const bool dark = isEffectiveDark();
 
-  // Compute subtle tonal unit tint vector from accent color
-  const int ar = m_accentColor.red();
-  const int ag = m_accentColor.green();
-  const int ab = m_accentColor.blue();
+  // Compute subtle tonal unit tint vector from effective accent color
+  const QColor effectiveAccent = accentColor();
+  const int ar = effectiveAccent.red();
+  const int ag = effectiveAccent.green();
+  const int ab = effectiveAccent.blue();
   const int amax = std::max({ar, ag, ab});
   const int amin = std::min({ar, ag, ab});
   const int aspan = amax - amin;
   float ah = 0.0f, asat = 0.0f, al = 0.0f;
-  m_accentColor.getHslF(&ah, &asat, &al);
+  effectiveAccent.getHslF(&ah, &asat, &al);
   const float satScale =
       (aspan == 0 || asat < 0.05f) ? 0.0f : qBound(0.45f, asat / 0.65f, 1.0f);
   const double uR =
@@ -710,7 +930,7 @@ QColor AppSettings::surfaceContainerHighest() const {
 
 QColor AppSettings::secondaryContainer() const {
   float h = 0.0f, s = 0.0f, l = 0.0f;
-  m_accentColor.getHslF(&h, &s, &l);
+  accentColor().getHslF(&h, &s, &l);
   const bool achromatic = (h < 0.0f || s < 0.05f);
   if (isEffectiveDark()) {
     const float targetL = (m_themeMode == 3) ? 0.17f : 0.22f;
@@ -725,7 +945,7 @@ QColor AppSettings::secondaryContainer() const {
 
 QColor AppSettings::onSecondaryContainer() const {
   float h = 0.0f, s = 0.0f, l = 0.0f;
-  m_accentColor.getHslF(&h, &s, &l);
+  accentColor().getHslF(&h, &s, &l);
   const bool achromatic = (h < 0.0f || s < 0.05f);
   if (isEffectiveDark()) {
     return achromatic
@@ -738,9 +958,10 @@ QColor AppSettings::onSecondaryContainer() const {
 }
 
 QColor AppSettings::onPrimary() const {
-  if (relativeLuminance(m_accentColor) > 0.35) {
+  const QColor effectiveAccent = accentColor();
+  if (relativeLuminance(effectiveAccent) > 0.35) {
     float h = 0.0f, s = 0.0f, l = 0.0f;
-    m_accentColor.getHslF(&h, &s, &l);
+    effectiveAccent.getHslF(&h, &s, &l);
     if (h < 0.0f || s < 0.05f) {
       return QColor(QStringLiteral("#111114"));
     }
@@ -930,6 +1151,18 @@ void AppSettings::setDefaultEpicInstallLocation(const QString &path) {
     return;
   m_defaultEpicInstallLocation = clean;
   m_settings.setValue(QStringLiteral("defaults/epicInstallLocation"), clean);
+  emit pathDefaultsChanged();
+}
+
+void AppSettings::setDefaultGogInstallLocation(const QString &path) {
+  QString clean = path.trimmed();
+  if (clean.startsWith(QStringLiteral("file://"))) {
+    clean = QUrl(clean).toLocalFile();
+  }
+  if (m_defaultGogInstallLocation == clean || clean.isEmpty())
+    return;
+  m_defaultGogInstallLocation = clean;
+  m_settings.setValue(QStringLiteral("defaults/gogInstallLocation"), clean);
   emit pathDefaultsChanged();
 }
 
@@ -1167,6 +1400,14 @@ void AppSettings::setAutoFetchEpicArtwork(bool v) {
     return;
   m_autoFetchEpicArtwork = v;
   m_settings.setValue(QStringLiteral("integrations/autoFetchEpicArtwork"), v);
+  emit apiSettingsChanged();
+}
+
+void AppSettings::setAutoFetchGogArtwork(bool v) {
+  if (m_autoFetchGogArtwork == v)
+    return;
+  m_autoFetchGogArtwork = v;
+  m_settings.setValue(QStringLiteral("integrations/autoFetchGogArtwork"), v);
   emit apiSettingsChanged();
 }
 

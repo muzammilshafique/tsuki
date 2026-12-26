@@ -172,6 +172,27 @@ bool DatabaseManager::initialize() {
             )
         )"),
         QStringLiteral(R"(
+            CREATE TABLE IF NOT EXISTS gog_library (
+                game_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                developer TEXT,
+                publisher TEXT,
+                description TEXT,
+                slug TEXT,
+                store_url TEXT,
+                cover_url TEXT,
+                banner_url TEXT,
+                cover_path TEXT,
+                banner_path TEXT,
+                has_windows INTEGER DEFAULT 1,
+                has_linux INTEGER DEFAULT 0,
+                windows_size INTEGER DEFAULT 0,
+                linux_size INTEGER DEFAULT 0,
+                is_hidden INTEGER DEFAULT 0,
+                last_synced INTEGER DEFAULT 0
+            )
+        )"),
+        QStringLiteral(R"(
             CREATE TABLE IF NOT EXISTS runners (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -215,7 +236,10 @@ bool DatabaseManager::initialize() {
         {"epic_build_version", "ALTER TABLE games ADD COLUMN epic_build_version TEXT"},
         {"epic_install_dir", "ALTER TABLE games ADD COLUMN epic_install_dir TEXT"},
         {"categories_json", "ALTER TABLE games ADD COLUMN categories_json TEXT"},
-        {"is_hidden", "ALTER TABLE games ADD COLUMN is_hidden INTEGER DEFAULT 0"}
+        {"is_hidden", "ALTER TABLE games ADD COLUMN is_hidden INTEGER DEFAULT 0"},
+        {"gog_game_id", "ALTER TABLE games ADD COLUMN gog_game_id TEXT"},
+        {"gog_store_url", "ALTER TABLE games ADD COLUMN gog_store_url TEXT"},
+        {"gog_install_dir", "ALTER TABLE games ADD COLUMN gog_install_dir TEXT"}
     };
     for (const auto& m : kMigrations) {
         if (!existingCols.contains(QLatin1String(m.name))) {
@@ -263,14 +287,16 @@ bool DatabaseManager::saveGame(const GameRecord& game) {
             steamgrid_app_id, is_favorite, is_pinned,
             playtime_seconds, last_played_timestamp, added_timestamp, launch_config_json,
             platform, source, epic_app_name, epic_namespace, epic_catalog_item_id,
-            epic_build_version, epic_install_dir, categories_json, is_hidden
+            epic_build_version, epic_install_dir, categories_json, is_hidden,
+            gog_game_id, gog_store_url, gog_install_dir
         ) VALUES (
             :id, :title, :executable_path, :working_directory, :launch_arguments,
             :runner_id, :prefix_id, :cover_path, :banner_path, :logo_path, :icon_path,
             :steamgrid_app_id, :is_favorite, :is_pinned,
             :playtime_seconds, :last_played_timestamp, :added_timestamp, :launch_config_json,
             :platform, :source, :epic_app_name, :epic_namespace, :epic_catalog_item_id,
-            :epic_build_version, :epic_install_dir, :categories_json, :is_hidden
+            :epic_build_version, :epic_install_dir, :categories_json, :is_hidden,
+            :gog_game_id, :gog_store_url, :gog_install_dir
         )
     )"));
     q.bindValue(QStringLiteral(":id"), game.id);
@@ -301,6 +327,9 @@ bool DatabaseManager::saveGame(const GameRecord& game) {
     q.bindValue(QStringLiteral(":categories_json"),
                 QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(game.categories)).toJson(QJsonDocument::Compact)));
     q.bindValue(QStringLiteral(":is_hidden"), game.isHidden ? 1 : 0);
+    q.bindValue(QStringLiteral(":gog_game_id"), game.gogGameId);
+    q.bindValue(QStringLiteral(":gog_store_url"), game.gogStoreUrl);
+    q.bindValue(QStringLiteral(":gog_install_dir"), game.gogInstallDir);
 
     if (!q.exec()) {
         qWarning() << "saveGame failed:" << q.lastError().text();
@@ -359,6 +388,9 @@ GameRecord DatabaseManager::recordFromQuery(QSqlQuery& q) {
         }
     }
     g.isHidden = q.value(26).toInt() != 0;
+    g.gogGameId = q.value(27).toString();
+    g.gogStoreUrl = q.value(28).toString();
+    g.gogInstallDir = q.value(29).toString();
     return g;
 }
 
@@ -371,7 +403,8 @@ std::optional<GameRecord> DatabaseManager::getGame(const QString& gameId) const 
                steamgrid_app_id, is_favorite, is_pinned,
                playtime_seconds, last_played_timestamp, added_timestamp, launch_config_json,
                platform, source, epic_app_name, epic_namespace, epic_catalog_item_id,
-               epic_build_version, epic_install_dir, categories_json, is_hidden
+               epic_build_version, epic_install_dir, categories_json, is_hidden,
+               gog_game_id, gog_store_url, gog_install_dir
         FROM games WHERE id = :id
     )"));
     q.bindValue(QStringLiteral(":id"), gameId);
@@ -391,11 +424,34 @@ std::optional<GameRecord> DatabaseManager::getGameByEpicAppName(const QString& a
                steamgrid_app_id, is_favorite, is_pinned,
                playtime_seconds, last_played_timestamp, added_timestamp, launch_config_json,
                platform, source, epic_app_name, epic_namespace, epic_catalog_item_id,
-               epic_build_version, epic_install_dir, categories_json, is_hidden
+               epic_build_version, epic_install_dir, categories_json, is_hidden,
+               gog_game_id, gog_store_url, gog_install_dir
         FROM games WHERE epic_app_name = :app_name AND source = 'epic'
         LIMIT 1
     )"));
     q.bindValue(QStringLiteral(":app_name"), appName);
+    if (q.exec() && q.next()) {
+        return recordFromQuery(q);
+    }
+    return std::nullopt;
+}
+
+std::optional<GameRecord> DatabaseManager::getGameByGogId(const QString& gogGameId) const {
+    if (gogGameId.isEmpty()) return std::nullopt;
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery q(db());
+    q.prepare(QStringLiteral(R"(
+        SELECT id, title, executable_path, working_directory, launch_arguments,
+               runner_id, prefix_id, cover_path, banner_path, logo_path, icon_path,
+               steamgrid_app_id, is_favorite, is_pinned,
+               playtime_seconds, last_played_timestamp, added_timestamp, launch_config_json,
+               platform, source, epic_app_name, epic_namespace, epic_catalog_item_id,
+               epic_build_version, epic_install_dir, categories_json, is_hidden,
+               gog_game_id, gog_store_url, gog_install_dir
+        FROM games WHERE gog_game_id = :gog_id AND source = 'gog'
+        LIMIT 1
+    )"));
+    q.bindValue(QStringLiteral(":gog_id"), gogGameId);
     if (q.exec() && q.next()) {
         return recordFromQuery(q);
     }
@@ -412,7 +468,8 @@ QList<GameRecord> DatabaseManager::getAllGames() const {
                steamgrid_app_id, is_favorite, is_pinned,
                playtime_seconds, last_played_timestamp, added_timestamp, launch_config_json,
                platform, source, epic_app_name, epic_namespace, epic_catalog_item_id,
-               epic_build_version, epic_install_dir, categories_json, is_hidden
+               epic_build_version, epic_install_dir, categories_json, is_hidden,
+               gog_game_id, gog_store_url, gog_install_dir
         FROM games
         ORDER BY is_pinned DESC, last_played_timestamp DESC, added_timestamp DESC
     )"))) {
@@ -1247,6 +1304,165 @@ bool DatabaseManager::clearQueuedDownloads() {
     QMutexLocker locker(&m_mutex);
     QSqlQuery q(db());
     return q.exec(QStringLiteral("DELETE FROM download_queue"));
+}
+
+// ── GOG Library Cache CRUD ────────────────────────────────────────────────────
+
+GogLibraryItem DatabaseManager::gogItemFromQuery(QSqlQuery& q) {
+    GogLibraryItem item;
+    item.gameId = q.value(0).toString();
+    item.title = q.value(1).toString();
+    item.developer = q.value(2).toString();
+    item.publisher = q.value(3).toString();
+    item.description = q.value(4).toString();
+    item.slug = q.value(5).toString();
+    item.storeUrl = q.value(6).toString();
+    item.coverUrl = q.value(7).toString();
+    item.bannerUrl = q.value(8).toString();
+    item.coverPath = q.value(9).toString();
+    item.bannerPath = q.value(10).toString();
+    item.hasWindowsBuild = q.value(11).toInt() != 0;
+    item.hasLinuxBuild = q.value(12).toInt() != 0;
+    item.windowsSize = q.value(13).toLongLong();
+    item.linuxSize = q.value(14).toLongLong();
+    item.isHidden = q.value(15).toInt() != 0;
+    item.lastSynced = q.value(16).toLongLong();
+    return item;
+}
+
+bool DatabaseManager::saveGogLibraryItem(const GogLibraryItem& item) {
+    return saveGogLibraryItems({item});
+}
+
+bool DatabaseManager::saveGogLibraryItems(const QList<GogLibraryItem>& items) {
+    if (items.isEmpty()) return true;
+    QMutexLocker locker(&m_mutex);
+    QSqlDatabase database = db();
+    database.transaction();
+    QSqlQuery q(database);
+    q.prepare(QStringLiteral(R"(
+        INSERT OR REPLACE INTO gog_library (
+            game_id, title, developer, publisher, description, slug, store_url,
+            cover_url, banner_url, cover_path, banner_path,
+            has_windows, has_linux, windows_size, linux_size, is_hidden, last_synced
+        ) VALUES (
+            :game_id,
+            COALESCE(NULLIF(:title, ''), (SELECT title FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:developer, ''), (SELECT developer FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:publisher, ''), (SELECT publisher FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:description, ''), (SELECT description FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:slug, ''), (SELECT slug FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:store_url, ''), (SELECT store_url FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:cover_url, ''), (SELECT cover_url FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:banner_url, ''), (SELECT banner_url FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:cover_path, ''), (SELECT cover_path FROM gog_library WHERE game_id = :game_id)),
+            COALESCE(NULLIF(:banner_path, ''), (SELECT banner_path FROM gog_library WHERE game_id = :game_id)),
+            :has_windows,
+            :has_linux,
+            CASE WHEN :windows_size > 0 THEN :windows_size ELSE COALESCE((SELECT windows_size FROM gog_library WHERE game_id = :game_id), 0) END,
+            CASE WHEN :linux_size > 0 THEN :linux_size ELSE COALESCE((SELECT linux_size FROM gog_library WHERE game_id = :game_id), 0) END,
+            :is_hidden,
+            :last_synced
+        )
+    )"));
+    bool ok = true;
+    for (const GogLibraryItem& item : items) {
+        q.bindValue(QStringLiteral(":game_id"), item.gameId);
+        q.bindValue(QStringLiteral(":title"), item.title);
+        q.bindValue(QStringLiteral(":developer"), item.developer);
+        q.bindValue(QStringLiteral(":publisher"), item.publisher);
+        q.bindValue(QStringLiteral(":description"), item.description);
+        q.bindValue(QStringLiteral(":slug"), item.slug);
+        q.bindValue(QStringLiteral(":store_url"), item.storeUrl);
+        q.bindValue(QStringLiteral(":cover_url"), item.coverUrl);
+        q.bindValue(QStringLiteral(":banner_url"), item.bannerUrl);
+        q.bindValue(QStringLiteral(":cover_path"), item.coverPath);
+        q.bindValue(QStringLiteral(":banner_path"), item.bannerPath);
+        q.bindValue(QStringLiteral(":has_windows"), item.hasWindowsBuild ? 1 : 0);
+        q.bindValue(QStringLiteral(":has_linux"), item.hasLinuxBuild ? 1 : 0);
+        q.bindValue(QStringLiteral(":windows_size"), item.windowsSize);
+        q.bindValue(QStringLiteral(":linux_size"), item.linuxSize);
+        q.bindValue(QStringLiteral(":is_hidden"), item.isHidden ? 1 : 0);
+        q.bindValue(QStringLiteral(":last_synced"), item.lastSynced);
+        if (!q.exec()) {
+            qWarning() << "saveGogLibraryItem failed:" << q.lastError().text();
+            ok = false;
+        }
+    }
+    database.commit();
+    return ok;
+}
+
+std::optional<GogLibraryItem> DatabaseManager::getGogLibraryItem(const QString& gameId) const {
+    if (gameId.isEmpty()) return std::nullopt;
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery q(db());
+    q.prepare(QStringLiteral(R"(
+        SELECT game_id, title, developer, publisher, description, slug, store_url,
+               cover_url, banner_url, cover_path, banner_path,
+               has_windows, has_linux, windows_size, linux_size, is_hidden, last_synced
+        FROM gog_library WHERE game_id = :id LIMIT 1
+    )"));
+    q.bindValue(QStringLiteral(":id"), gameId);
+    if (q.exec() && q.next()) {
+        return gogItemFromQuery(q);
+    }
+    return std::nullopt;
+}
+
+QList<GogLibraryItem> DatabaseManager::getAllGogLibraryItems() const {
+    QMutexLocker locker(&m_mutex);
+    QList<GogLibraryItem> list;
+    QSqlQuery q(db());
+    if (q.exec(QStringLiteral(R"(
+        SELECT game_id, title, developer, publisher, description, slug, store_url,
+               cover_url, banner_url, cover_path, banner_path,
+               has_windows, has_linux, windows_size, linux_size, is_hidden, last_synced
+        FROM gog_library ORDER BY title COLLATE NOCASE ASC
+    )"))) {
+        while (q.next()) {
+            list.append(gogItemFromQuery(q));
+        }
+    }
+    return list;
+}
+
+bool DatabaseManager::updateGogLibraryArtwork(const QString& gameId,
+                                              const QString& coverPath,
+                                              const QString& bannerPath) {
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery q(db());
+    q.prepare(QStringLiteral(R"(
+        UPDATE gog_library
+        SET cover_path = CASE WHEN :cover != '' THEN :cover ELSE cover_path END,
+            banner_path = CASE WHEN :banner != '' THEN :banner ELSE banner_path END
+        WHERE game_id = :id
+    )"));
+    q.bindValue(QStringLiteral(":id"), gameId);
+    q.bindValue(QStringLiteral(":cover"), coverPath);
+    q.bindValue(QStringLiteral(":banner"), bannerPath);
+    return q.exec();
+}
+
+bool DatabaseManager::setGogLibraryItemHidden(const QString& gameId, bool hidden) {
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery q(db());
+    q.prepare(QStringLiteral("UPDATE gog_library SET is_hidden = :h WHERE game_id = :id"));
+    q.bindValue(QStringLiteral(":id"), gameId);
+    q.bindValue(QStringLiteral(":h"), hidden ? 1 : 0);
+    return q.exec();
+}
+
+bool DatabaseManager::clearGogLibraryArtworkPaths() {
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery q(db());
+    return q.exec(QStringLiteral("UPDATE gog_library SET cover_path = '', banner_path = ''"));
+}
+
+bool DatabaseManager::clearGogLibrary() {
+    QMutexLocker locker(&m_mutex);
+    QSqlQuery q(db());
+    return q.exec(QStringLiteral("DELETE FROM gog_library"));
 }
 
 } // namespace Tsuki

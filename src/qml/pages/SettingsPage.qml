@@ -25,6 +25,9 @@ Page {
         epicArtworkBytes: 0,
         epicArtworkFiles: 0,
         epicArtworkFormatted: "0 B",
+        gogArtworkBytes: 0,
+        gogArtworkFiles: 0,
+        gogArtworkFormatted: "0 B",
         cleanAllBytes: 0,
         cleanAllFiles: 0,
         cleanAllFormatted: "0 B"
@@ -1507,6 +1510,40 @@ Page {
                                         showDivider: true
 
                                         SettingTile {
+                                            label: "Use System Accent"
+                                            infoTip: "Follow your desktop accent color (XDG Portal / qt6ct / qt5ct / KDE)"
+                                            searchKeywords: "System Accent Color automatic palette theme"
+                                            tabIndex: 0
+                                            inlineControl: true
+                                            controlItem: RowLayout {
+                                                spacing: 10
+                                                function toggleIt() { systemAccentToggle.toggleIt() }
+                                                Rectangle {
+                                                    id: systemAccentDot
+                                                    objectName: "systemAccentSwatchDot"
+                                                    visible: appSettings.useSystemAccent
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    implicitWidth: 16
+                                                    implicitHeight: 16
+                                                    radius: 8
+                                                    color: appSettings.accentColor
+                                                    border.width: 1.5
+                                                    border.color: appSettings.isEffectiveDark ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0, 0, 0, 0.25)
+                                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                                }
+                                                Toggle {
+                                                    id: systemAccentToggle
+                                                    objectName: "useSystemAccentToggle"
+                                                    checked: appSettings.useSystemAccent
+                                                    onToggled: (c) => appSettings.setUseSystemAccent(c)
+                                                }
+                                            }
+                                        }
+
+                                        SettingTile {
+                                            id: accentPillsTile
+                                            objectName: "accentPillsTile"
+                                            visible: !appSettings.useSystemAccent
                                             label: "Accent"
                                             searchKeywords: "Accent Color Blue Purple Pink Red Orange Green Slate primary"
                                             tabIndex: 0
@@ -1758,9 +1795,9 @@ Page {
                                             }
 
                                             SettingTile {
-                                                label: "Epic Badge"
-                                                infoTip: "Display Epic Games icon badge on installed Epic library cards"
-                                                searchKeywords: "Epic Games Badge Icon Library Card"
+                                                label: "Epic & GOG Badge"
+                                                infoTip: "Display EPIC or GOG badge on installed store library cards"
+                                                searchKeywords: "Epic GOG Store Games Badge Icon Library Card"
                                                 tabIndex: 1
                                                 inlineControl: true
                                                 controlItem: Toggle {
@@ -2206,6 +2243,36 @@ Page {
                                                 }
                                             }
                                         }
+
+                                        SettingTile {
+                                            id: gogDirRow
+                                            label: "GOG Games Folder"
+                                            infoTip: "Default installation folder for downloaded GOG titles"
+                                            searchKeywords: "GOG Games Install Directory folder path"
+                                            tabIndex: 4
+                                            inlineControl: false
+                                            fillControlWidth: true
+                                            controlItem: RowLayout {
+                                                spacing: 8
+                                                M3TextField {
+                                                    twoStageFocus: true
+                                                    Layout.fillWidth: true
+                                                    text: appSettings.defaultGogInstallLocation
+                                                    onCommit: (val) => appSettings.defaultGogInstallLocation = val
+                                                }
+                                                M3Button {
+                                                    id: gogDirBrowseBtn
+                                                    text: "Browse…"
+                                                    iconSource: "qrc:/tsuki_app/icons/actions/folder.svg"
+                                                    buttonType: "tonal"
+                                                    onClicked: {
+                                                        if (!uiController) return
+                                                        let p = uiController.selectFolder("Select Default GOG Games Folder", appSettings.defaultGogInstallLocation)
+                                                        if (p && p.length > 0) appSettings.defaultGogInstallLocation = p
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2549,6 +2616,20 @@ Page {
                                         }
 
                                         SettingTile {
+                                            label: "GOG Auto Artwork"
+                                            infoTip: "Automatically download and cache GOG cover and banner artwork locally"
+                                            searchKeywords: "GOG Auto Fetch Artwork Download Cover Banner"
+                                            tabIndex: 7
+                                            inlineControl: true
+                                            controlItem: Toggle {
+                                                id: autoFetchGogArtworkToggle
+                                                objectName: "autoFetchGogArtworkToggle"
+                                                checked: appSettings.autoFetchGogArtwork
+                                                onToggled: (c) => appSettings.autoFetchGogArtwork = c
+                                            }
+                                        }
+
+                                        SettingTile {
                                             label: "SteamGridDB Key"
                                             infoTip: "Optional v2 Bearer key for artwork scraping (Steam CDN fallback runs automatically)"
                                             searchKeywords: "SteamGridDB API Key artwork"
@@ -2699,6 +2780,38 @@ Page {
                                         }
 
                                         SettingTile {
+                                            label: "GOG Art Cache"
+                                            infoTip: "Clear all cached GOG catalog covers and banners (re-downloaded on next GOG library sync; installed game covers are preserved)"
+                                            searchKeywords: "Storage Clean GOG Library Thumbnail Artwork Cache"
+                                            tabIndex: 7
+                                            inlineControl: true
+                                            controlItem: RowLayout {
+                                                spacing: 10
+                                                Label {
+                                                    text: String(settingsPage.storageStats.gogArtworkFormatted || "0 B") + " · " + Number(settingsPage.storageStats.gogArtworkFiles || 0) + " file(s)"
+                                                    color: appSettings.textSecColor
+                                                    font.family: "JetBrains Mono NF"
+                                                    font.pixelSize: 12
+                                                }
+                                                M3Button {
+                                                    id: clearGogArtBtn
+                                                    objectName: "clearGogArtworkBtn"
+                                                    text: "Clear"
+                                                    buttonType: "tonal"
+                                                    implicitHeight: 32
+                                                    onClicked: {
+                                                        if (uiController && uiController.clearGogArtworkCache) {
+                                                            uiController.clearGogArtworkCache()
+                                                            clearGogArtBtn.isSuccess = true
+                                                            gogArtSuccessTimer.restart()
+                                                        }
+                                                    }
+                                                    Timer { id: gogArtSuccessTimer; interval: 1600; onTriggered: clearGogArtBtn.isSuccess = false }
+                                                }
+                                            }
+                                        }
+
+                                        SettingTile {
                                             label: "Clean All"
                                             infoTip: "Clear all download cache, inactive game logs, and old unused artwork in one click"
                                             searchKeywords: "Storage Clean All Cache Logs Old Artwork Free Space"
@@ -2792,7 +2905,7 @@ Page {
                                                             id: verLbl
                                                             objectName: "aboutVersionLabel"
                                                             anchors.centerIn: parent
-                                                            text: "v" + (Qt.application.version || "0.2.4")
+                                                            text: "v" + (Qt.application.version || "0.3.0")
                                                             color: appSettings.onSecondaryContainer
                                                             font.family: "JetBrains Mono NF"
                                                             font.pixelSize: 11

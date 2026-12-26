@@ -12,6 +12,9 @@ Item {
 
     signal gameDetailsRequested(string gameId, string epicAppName)
     signal focusSidebarRequested()
+    signal focusTopBarRequested()
+
+    property bool embeddedInStores: false
 
     readonly property var epicSvc: uiController ? uiController.epicService : null
     readonly property bool isSignedIn: epicSvc ? epicSvc.isSignedIn : false
@@ -54,11 +57,13 @@ Item {
 
     function forceFocus() {
         if (!isSignedIn) {
-            openBrowserBtn.forceActiveFocus()
+            if (root.embeddedInStores) root.focusTopBarRequested()
+            else openBrowserBtn.forceActiveFocus()
         } else if (epicGrid.count > 0) {
             epicGrid.forceActiveFocus()
         } else {
-            searchTile.forceActiveFocus()
+            if (root.embeddedInStores) root.focusTopBarRequested()
+            else searchTile.forceActiveFocus()
         }
     }
 
@@ -88,7 +93,7 @@ Item {
     // ═══════════════════════════════════════════════════════════════════════════
     Item {
         id: signInContainer
-        visible: !root.isSignedIn
+        visible: !root.isSignedIn && !root.embeddedInStores
         anchors.fill: parent
 
         Keys.onEscapePressed: (event) => { event.accepted = true; root.focusSidebarRequested() }
@@ -127,7 +132,7 @@ Item {
                         color: appSettings.secondaryContainer
                         YIcon {
                             anchors.centerIn: parent
-                            source: "qrc:/tsuki_app/icons/nav/epic-filled.svg"
+                            source: "qrc:/tsuki_app/icons/stores/epic.svg"
                             color: appSettings.onSecondaryContainer
                             size: 24
                         }
@@ -289,8 +294,9 @@ Item {
 
         // Minimal Top Utility Strip (Matches TopBar.qml M3 Design)
         Rectangle {
+            visible: !root.embeddedInStores
             Layout.fillWidth: true
-            Layout.preferredHeight: 84
+            Layout.preferredHeight: root.embeddedInStores ? 0 : 84
             color: "transparent"
 
             RowLayout {
@@ -882,6 +888,9 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     implicitHeight: 40
                     implicitWidth: accRow.implicitWidth + 24
+                    Behavior on implicitWidth {
+                        SpringAnimation { spring: 4.5; damping: 0.30; epsilon: 0.25 }
+                    }
                     radius: 20
                     color: appSettings.surfaceContainerHigh
                     border.width: 0
@@ -949,7 +958,7 @@ Item {
                 model: root.epicModel
                 cellWidth: width > 1 ? Math.max(1, (width - 0.05) / root.columns) : appSettings.thumbScaleTarget
                 cellHeight: Math.max(1, ((cellWidth - 16) * 1.5) + root.metaHeight)
-                cacheBuffer: Math.max(480, Math.round(appSettings.thumbScaleTarget * 2.5))
+                cacheBuffer: Math.max(320, Math.round(appSettings.thumbScaleTarget * 1.8))
                 focus: true
                 keyNavigationEnabled: false
 
@@ -1030,7 +1039,8 @@ Item {
                     let ci = epicGrid.currentItem
                     if (ci && ci.isMenuOpen) { ci.navigateMenuUp(); return }
                     if (epicGrid.count === 0 || epicGrid.currentIndex < root.columns) {
-                        searchTile.forceActiveFocus()
+                        if (root.embeddedInStores) root.focusTopBarRequested()
+                        else searchTile.forceActiveFocus()
                     } else {
                         epicGrid.currentIndex = Math.max(0, epicGrid.currentIndex - root.columns)
                     }
@@ -1150,7 +1160,8 @@ Item {
                     property int menuFocusedIndex: 0
                     readonly property var menuActions: {
                         let acts = [
-                            { id: "details", label: "Details", symbol: "edit" }
+                            { id: "details", label: "Details", symbol: "edit" },
+                            { id: "store_page", label: "Store Page", symbol: "open_in_new" }
                         ]
                         if (eCell.isDownloading) {
                             acts.push({
@@ -1188,6 +1199,8 @@ Item {
                         const aid = menuActions[idx].id
                         if (aid === "details") {
                             root.gameDetailsRequested(eCell.installedGameId || "", eCell.appName)
+                        } else if (aid === "store_page") {
+                            Qt.openUrlExternally("https://store.epicgames.com/en-US/browse?q=" + encodeURIComponent(eCell.title))
                         } else if (aid === "toggle_dl" && root.epicSvc) {
                             if (eCell.isPaused) root.epicSvc.resumeDownload(eCell.appName)
                             else root.epicSvc.pauseDownload(eCell.appName)
@@ -1416,7 +1429,7 @@ Item {
                                     id: ePlaceholderIcon
                                     anchors.centerIn: parent
                                     size: 44
-                                    source: "qrc:/tsuki_app/icons/nav/epic.svg"
+                                    source: "qrc:/tsuki_app/icons/stores/epic.svg"
                                     color: appSettings.textTerColor
                                     opacity: 0.35
                                     visible: !eCoverImg.isReady || eCoverImg.opacity < 0.99
@@ -1456,39 +1469,73 @@ Item {
                             }
                         }
 
-                        // Floating status pill on poster (when tagPosition === 2 or downloading/update/queued/hidden)
-                        Rectangle {
-                            visible: !eCell.isMenuOpen && (appSettings.tagPosition === 2 || eCell.isDownloading || eCell.isQueued || eCell.hasUpdate || eCell.isHidden)
-                            anchors.left: parent.left
+                        // Top-Right Persistent Badges (exact MediaGrid.qml style!)
+                        Row {
                             anchors.top: parent.top
+                            anchors.right: parent.right
                             anchors.margins: 8
-                            z: 12
-                            height: 22
-                            radius: 4
-                            width: ePosterLbl.implicitWidth + 10
-                            property color tagC: eCell.isHidden
-                                ? "#94a3b8"
-                                : (eCell.isQueued
-                                    ? "#94a3b8"
-                                    : (eCell.isDownloading
-                                        ? (eCell.isPaused ? "#f59e0b" : appSettings.accentColor)
-                                        : (eCell.hasUpdate ? "#f59e0b" : (eCell.isInstalled ? "#22c55e" : "#cbd5e1"))))
-                            color: Qt.rgba(0, 0, 0, 0.78)
-                            border.color: Qt.rgba(tagC.r, tagC.g, tagC.b, 0.55)
-                            border.width: 1
+                            spacing: 5
+                            z: 14
+                            visible: !eCell.isMenuOpen
 
-                            Label {
-                                id: ePosterLbl
-                                anchors.centerIn: parent
-                                text: eCell.isHidden
-                                    ? "HIDDEN"
-                                    : (eCell.isQueued
-                                        ? "QUEUED"
-                                        : (eCell.isDownloading
-                                            ? (eCell.isPaused ? "PAUSED" : (Math.round(eCell.downloadProgress) + "%"))
-                                            : (eCell.hasUpdate ? "UPDATE" : (eCell.isInstalled ? "INSTALLED" : "EPIC"))))
-                                color: parent.tagC
-                                font { pixelSize: 10; weight: Font.Bold; letterSpacing: 0.5 }
+                            // Update pill — ONLY when downloaded AND outdated
+                            Rectangle {
+                                objectName: "epicUpdateBadge"
+                                visible: eCell.isInstalled && eCell.hasUpdate
+                                height: 22
+                                width: eUpdLbl.implicitWidth + 12
+                                radius: 11
+                                color: "#f59e0b"
+                                Label {
+                                    id: eUpdLbl
+                                    anchors.centerIn: parent
+                                    text: "UPDATE"
+                                    color: "#0f0f11"
+                                    font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 0.4
+                                }
+                            }
+
+                            // Downloaded pill (replaces old green border!)
+                            Rectangle {
+                                objectName: "epicDownloadedBadge"
+                                visible: eCell.isInstalled && !eCell.hasUpdate
+                                height: 22
+                                width: eDlLbl.implicitWidth + 12
+                                radius: 11
+                                color: Qt.rgba(0, 0, 0, 0.78)
+                                border.color: Qt.rgba(1, 1, 1, 0.28)
+                                border.width: 1
+                                Label {
+                                    id: eDlLbl
+                                    anchors.centerIn: parent
+                                    text: "DOWNLOADED"
+                                    color: "#ffffff"
+                                    font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 0.4
+                                }
+                            }
+
+                            // Active download / queued / hidden pill
+                            Rectangle {
+                                visible: eCell.isDownloading || eCell.isQueued || eCell.isHidden
+                                height: 22
+                                width: eStatLbl.implicitWidth + 12
+                                radius: 11
+                                color: eCell.isDownloading ? (eCell.isPaused ? "#f59e0b" : appSettings.accentColor) : Qt.rgba(0, 0, 0, 0.78)
+                                Label {
+                                    id: eStatLbl
+                                    anchors.centerIn: parent
+                                    text: eCell.isHidden ? "HIDDEN"
+                                        : (eCell.isQueued ? "QUEUED"
+                                        : (eCell.isPaused ? "PAUSED" : (Math.round(eCell.downloadProgress) + "%")))
+                                    color: eCell.isDownloading ? appSettings.onPrimary : "#cbd5e1"
+                                    font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 0.4
+                                }
                             }
                         }
 
@@ -1628,16 +1675,27 @@ Item {
                             antialiasing: true
                             border.color: eCell.isDownloading
                                 ? appSettings.accentColor
-                                : (eCell.isInstalled
-                                    ? (eCell.isHoveredOrFocused || eCell.isMenuOpen ? appSettings.accentColor : Qt.rgba(34/255, 197/255, 94/255, 0.55))
-                                    : (eCell.isHoveredOrFocused || eCell.isMenuOpen ? appSettings.accentColor : appSettings.borderColor))
+                                : ((eCell.isHoveredOrFocused || eCell.isMenuOpen)
+                                    ? appSettings.accentColor
+                                    : appSettings.borderColor)
                             border.width: eCell.isTvFocused ? 3.0 : ((eCell.isMouseActive || eCell.isMenuOpen) ? 2.5 : 1.5)
                             z: 15
                         }
                     }
                 }
 
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: epicGridScrollBar
+            }
+
+            ScrollBar {
+                id: epicGridScrollBar
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.topMargin: 12
+                anchors.bottomMargin: 24
+                policy: ScrollBar.AsNeeded
             }
 
             // Empty / Syncing State
@@ -1648,7 +1706,7 @@ Item {
 
                 YIcon {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    source: "qrc:/tsuki_app/icons/nav/epic.svg"
+                    source: "qrc:/tsuki_app/icons/stores/epic.svg"
                     color: appSettings.textTerColor
                     size: 48
                     opacity: 0.6

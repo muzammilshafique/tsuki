@@ -6,6 +6,9 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QVariantMap>
+#ifdef TSUKI_HAS_DBUS
+#include <QDBusVariant>
+#endif
 
 namespace Tsuki {
 
@@ -34,6 +37,8 @@ class AppSettings : public QObject {
       QColor sidebarHoverColor READ sidebarHoverColor NOTIFY themeChanged)
   Q_PROPERTY(QColor accentColor READ accentColor WRITE setAccentColor NOTIFY
                  themeChanged)
+  Q_PROPERTY(bool useSystemAccent READ useSystemAccent WRITE setUseSystemAccent
+                 NOTIFY themeChanged)
   Q_PROPERTY(QColor surfaceColor READ surfaceColor NOTIFY themeChanged)
   Q_PROPERTY(QColor surfaceAltColor READ surfaceAltColor NOTIFY themeChanged)
   Q_PROPERTY(QColor inputColor READ inputColor NOTIFY themeChanged)
@@ -108,6 +113,8 @@ class AppSettings : public QObject {
                  setDefaultRunnerLocation NOTIFY pathDefaultsChanged)
   Q_PROPERTY(QString defaultEpicInstallLocation READ defaultEpicInstallLocation WRITE
                  setDefaultEpicInstallLocation NOTIFY pathDefaultsChanged)
+  Q_PROPERTY(QString defaultGogInstallLocation READ defaultGogInstallLocation WRITE
+                 setDefaultGogInstallLocation NOTIFY pathDefaultsChanged)
   Q_PROPERTY(bool mangohudDefault READ mangohudDefault WRITE setMangohudDefault
                  NOTIFY performanceDefaultsChanged)
   Q_PROPERTY(bool gamemodeDefault READ gamemodeDefault WRITE setGamemodeDefault
@@ -164,6 +171,8 @@ class AppSettings : public QObject {
                  setSteamGridDbApiKey NOTIFY apiSettingsChanged)
   Q_PROPERTY(bool autoFetchEpicArtwork READ autoFetchEpicArtwork WRITE
                  setAutoFetchEpicArtwork NOTIFY apiSettingsChanged)
+  Q_PROPERTY(bool autoFetchGogArtwork READ autoFetchGogArtwork WRITE
+                 setAutoFetchGogArtwork NOTIFY apiSettingsChanged)
   Q_PROPERTY(QString logLevel READ logLevel WRITE setLogLevel NOTIFY
                  loggingSettingsChanged)
   Q_PROPERTY(bool enableWineDebugLogs READ enableWineDebugLogs WRITE
@@ -219,8 +228,15 @@ public:
   QColor sidebarHoverColor() const;
   static void registerApplicationFonts();
 
-  QColor accentColor() const { return m_accentColor; }
+  QColor accentColor() const {
+    if (m_useSystemAccent && m_systemAccentColor.isValid()) {
+      return m_systemAccentColor;
+    }
+    return m_accentColor;
+  }
   Q_INVOKABLE void setAccentColor(const QColor &c);
+  bool useSystemAccent() const { return m_useSystemAccent; }
+  Q_INVOKABLE void setUseSystemAccent(bool enabled);
   QColor surfaceColor() const;
   QColor surfaceAltColor() const;
   QColor inputColor() const;
@@ -292,6 +308,8 @@ public:
   void setDefaultRunnerLocation(const QString &path);
   QString defaultEpicInstallLocation() const { return m_defaultEpicInstallLocation; }
   void setDefaultEpicInstallLocation(const QString &path);
+  QString defaultGogInstallLocation() const { return m_defaultGogInstallLocation; }
+  void setDefaultGogInstallLocation(const QString &path);
 
   bool mangohudDefault() const { return m_mangohudDefault; }
   void setMangohudDefault(bool v);
@@ -353,6 +371,8 @@ public:
   void setSteamGridDbApiKey(const QString &key);
   bool autoFetchEpicArtwork() const { return m_autoFetchEpicArtwork; }
   void setAutoFetchEpicArtwork(bool v);
+  bool autoFetchGogArtwork() const { return m_autoFetchGogArtwork; }
+  void setAutoFetchGogArtwork(bool v);
 
   QString logLevel() const { return m_logLevel; }
   void setLogLevel(const QString &level);
@@ -402,6 +422,7 @@ private:
   QString m_defaultPrefixLocation;
   QString m_defaultRunnerLocation;
   QString m_defaultEpicInstallLocation;
+  QString m_defaultGogInstallLocation;
 
   bool m_mangohudDefault = false;
   bool m_gamemodeDefault = false;
@@ -433,9 +454,24 @@ private:
 
   QString m_steamGridDbApiKey;
   bool m_autoFetchEpicArtwork = true;
+  bool m_autoFetchGogArtwork = true;
   QString m_logLevel = QStringLiteral("info");
   bool m_enableWineDebugLogs = false;
+  int m_portalColorScheme = -1; // -1: unknown, 0: no pref, 1: dark, 2: light
+  bool m_useSystemAccent = true;
+  QColor m_systemAccentColor;
   DatabaseManager *m_db = nullptr;
+
+private slots:
+#ifdef TSUKI_HAS_DBUS
+  void onPortalSettingChanged(const QString &ns, const QString &key,
+                              const QDBusVariant &value);
+#endif
+
+private:
+  void initSystemColorSchemeMonitor();
+  void requestPortalColorSchemeAsync();
+  QColor readSystemAccentColor() const;
 };
 
 } // namespace Tsuki

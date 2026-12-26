@@ -29,7 +29,7 @@ Rectangle {
         let items = [
             { name: "Library",     icon: "qrc:/tsuki_app/icons/nav/library.svg",     action: "filter",  val: -1, section: "library" },
             { name: "Favourites",  icon: "qrc:/tsuki_app/icons/nav/favourite.svg",   action: "filter",  val: 3,  section: "library" },
-            { name: "Epic Games",  icon: "qrc:/tsuki_app/icons/nav/epic.svg",        action: "section", val: 0,  section: "epic" },
+            { name: "Stores",      icon: "qrc:/tsuki_app/icons/nav/store.svg",       action: "section", val: 0,  section: "epic" },
             { name: "Downloads",   icon: "qrc:/tsuki_app/icons/actions/download.svg", filledIcon: "qrc:/tsuki_app/icons/actions/download.svg", action: "section", val: 0, section: "downloads" },
             { name: "divider",     icon: "",                                         action: "",        val: 0,  section: "" },
             { name: "Prefixes",    icon: "qrc:/tsuki_app/icons/nav/prefixes.svg",    action: "section", val: 0,  section: "prefixes" },
@@ -65,6 +65,8 @@ Rectangle {
             appSettings.sidebarCollapsed = !appSettings.sidebarCollapsed
         } else if (focusedNavIndex === navModel.length) {
             sidebar.settingsRequested()
+        } else if (focusedNavIndex === navModel.length + 1) {
+            Qt.quit()
         } else if (focusedNavIndex >= 0 && focusedNavIndex < navModel.length) {
             let item = navModel[focusedNavIndex]
             if (!item) return
@@ -93,7 +95,7 @@ Rectangle {
         while (next >= 0 && next < navModel.length && navModel[next].name === "divider") {
             next++
         }
-        if (next <= navModel.length) focusedNavIndex = next
+        if (next <= navModel.length + 1) focusedNavIndex = next
     }
     Keys.onLeftPressed: (event) => {
         event.accepted = true
@@ -457,6 +459,86 @@ Rectangle {
                         keyName: "Tab"
                         iconSize: 18
                         iconColor: bottomSettingsItem.isTvFocused ? appSettings.accentColor : appSettings.sidebarTextSecColor
+                    }
+                }
+            }
+        }
+
+        // Bottom Exit Item
+        Item {
+            id: bottomExitItem
+            objectName: "sidebarExitButton"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            readonly property bool isTvFocused: sidebar.isKeyboardNavActive && sidebar.activeFocus && sidebar.focusedNavIndex === sidebar.navModel.length + 1
+
+            MouseArea {
+                id: exitNavMouse
+                anchors.fill: parent
+                hoverEnabled: !sidebar.isKeyboardNavActive
+                cursorShape: Qt.PointingHandCursor
+                onPressed: { uiController.setKeyboardNavActive(false) }
+                onClicked: {
+                    uiController.setKeyboardNavActive(false)
+                    Qt.quit()
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    radius: 8
+                    color: Qt.rgba(239/255, 68/255, 68/255, 0.14)
+                    opacity: (!sidebar.isKeyboardNavActive && exitNavMouse.containsMouse) ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                }
+
+                Rectangle {
+                    visible: bottomExitItem.isTvFocused
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    radius: 9
+                    color: "transparent"
+                    border.color: "#ef4444"
+                    border.width: 2.5
+                    z: 5
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 7
+                        color: "#ef4444"
+                        opacity: 0.18
+                    }
+                }
+
+                Item {
+                    anchors.fill: parent
+                    Item {
+                        id: exitIconContainer
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 68
+                        YIcon {
+                            anchors.centerIn: parent
+                            symbol: "logout"
+                            color: (exitNavMouse.containsMouse || bottomExitItem.isTvFocused) ? "#ef4444" : appSettings.sidebarTextSecColor
+                            size: 21
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                        }
+                    }
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: exitIconContainer.right
+                        text: "Exit"
+                        color: (exitNavMouse.containsMouse || bottomExitItem.isTvFocused) ? "#ef4444" : appSettings.sidebarTextSecColor
+                        font.pixelSize: 15
+                        font.weight: Font.Medium
+                        opacity: sidebar.isCollapsed ? 0.0 : 1.0
+                        visible: opacity > 0
+                        Behavior on opacity { NumberAnimation { duration: 150 } }
+                        Behavior on color { ColorAnimation { duration: 120 } }
                     }
                 }
             }

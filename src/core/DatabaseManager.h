@@ -23,6 +23,7 @@ public:
     bool removeGame(const QString& gameId);
     std::optional<GameRecord> getGame(const QString& gameId) const;
     std::optional<GameRecord> getGameByEpicAppName(const QString& appName) const;
+    std::optional<GameRecord> getGameByGogId(const QString& gogGameId) const;
     QList<GameRecord> getAllGames() const;
     bool updatePlaytime(const QString& gameId, qint64 additionalSeconds, qint64 lastPlayedEpoch);
 
@@ -43,6 +44,18 @@ public:
     bool updateEpicLibrarySizes(const QString& appName, qint64 downloadSize, qint64 installSize, const QString& buildVersion);
     bool setEpicLibraryItemHidden(const QString& appName, bool hidden);
     bool clearEpicLibrary();
+
+    // GOG Games Library Cache CRUD
+    bool saveGogLibraryItem(const GogLibraryItem& item);
+    bool saveGogLibraryItems(const QList<GogLibraryItem>& items);
+    std::optional<GogLibraryItem> getGogLibraryItem(const QString& gameId) const;
+    QList<GogLibraryItem> getAllGogLibraryItems() const;
+    bool updateGogLibraryArtwork(const QString& gameId,
+                                 const QString& coverPath,
+                                 const QString& bannerPath);
+    bool clearGogLibraryArtworkPaths();
+    bool setGogLibraryItemHidden(const QString& gameId, bool hidden);
+    bool clearGogLibrary();
 
     // Epic DLCs CRUD
     bool saveEpicDlcs(const QList<EpicDlcItem>& dlcs);
@@ -101,6 +114,7 @@ private:
     QSqlDatabase db() const;
     static GameRecord recordFromQuery(class QSqlQuery& q);
     static EpicLibraryItem epicItemFromQuery(class QSqlQuery& q);
+    static GogLibraryItem gogItemFromQuery(class QSqlQuery& q);
     static PrefixRecord prefixFromQuery(class QSqlQuery& q);
     static RunnerRecord runnerFromQuery(class QSqlQuery& q);
 };

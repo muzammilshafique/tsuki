@@ -249,6 +249,14 @@ struct GameRecord {
         return source == QStringLiteral("epic") && !epicAppName.isEmpty();
     }
 
+    bool isGog() const {
+        return source == QStringLiteral("gog") && !gogGameId.isEmpty();
+    }
+
+    QString gogGameId;
+    QString gogStoreUrl;
+    QString gogInstallDir;
+
     bool isFavorite = false;
     bool isPinned = false;
     bool isHidden = false;
@@ -483,6 +491,10 @@ struct GameRecord {
         map["isNative"] = isNative();
         map["source"] = source.isEmpty() ? QStringLiteral("local") : source;
         map["isEpic"] = isEpic();
+        map["isGog"] = isGog();
+        map["gogGameId"] = gogGameId;
+        map["gogStoreUrl"] = gogStoreUrl;
+        map["gogInstallDir"] = gogInstallDir;
         map["epicAppName"] = epicAppName;
         map["epicNamespace"] = epicNamespace;
         map["epicCatalogItemId"] = epicCatalogItemId;
@@ -728,6 +740,67 @@ struct EpicDlcItem {
         m["installSize"] = installSize;
         m["installSizeFormatted"] = EpicLibraryItem::formatSize(installSize);
         m["isInstalled"] = isInstalled;
+        return m;
+    }
+};
+
+struct GogLibraryItem {
+    QString gameId;
+    QString title;
+    QString developer;
+    QString publisher;
+    QString description;
+    QString slug;
+    QString storeUrl;
+    QString coverUrl;
+    QString bannerUrl;
+    QString coverPath;
+    QString bannerPath;
+    bool hasWindowsBuild = true;
+    bool hasLinuxBuild = false;
+    qint64 windowsSize = 0;
+    qint64 linuxSize = 0;
+    bool isHidden = false;
+    qint64 lastSynced = 0;
+
+    QString effectiveStoreUrl() const {
+        if (!storeUrl.trimmed().isEmpty()) {
+            return storeUrl.trimmed();
+        }
+        if (!slug.trimmed().isEmpty()) {
+            return QStringLiteral("https://www.gog.com/en/game/%1").arg(slug.trimmed());
+        }
+        return QString();
+    }
+
+    QVariantMap toVariantMap(bool isInstalled = false,
+                             const QString& installedGameId = QString()) const {
+        QVariantMap m;
+        m["gameId"] = gameId;
+        m["gogGameId"] = gameId;
+        m["title"] = title;
+        m["developer"] = developer;
+        m["publisher"] = publisher;
+        m["description"] = description;
+        m["slug"] = slug;
+        m["storeUrl"] = effectiveStoreUrl();
+        m["coverUrl"] = coverUrl;
+        m["bannerUrl"] = bannerUrl;
+        m["coverPath"] = GameRecord::toFileUrlOrOriginal(!coverPath.isEmpty() ? coverPath : coverUrl);
+        m["rawCoverPath"] = coverPath;
+        m["bannerPath"] = GameRecord::toFileUrlOrOriginal(!bannerPath.isEmpty() ? bannerPath : bannerUrl);
+        m["rawBannerPath"] = bannerPath;
+        m["hasWindowsBuild"] = hasWindowsBuild;
+        m["hasLinuxBuild"] = hasLinuxBuild;
+        m["windowsSize"] = windowsSize;
+        m["linuxSize"] = linuxSize;
+        m["windowsSizeFormatted"] = EpicLibraryItem::formatSize(windowsSize);
+        m["linuxSizeFormatted"] = EpicLibraryItem::formatSize(linuxSize);
+        m["isHidden"] = isHidden;
+        m["lastSynced"] = lastSynced;
+        m["isInstalled"] = isInstalled;
+        m["installedGameId"] = installedGameId;
+        m["isGog"] = true;
         return m;
     }
 };

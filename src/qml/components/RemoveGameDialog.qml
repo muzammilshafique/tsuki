@@ -19,8 +19,12 @@ Popup {
     property string prefixName: ""
     property bool hasDedicatedPrefix: false
     property bool isEpicGame: false
+    property bool isGogGame: false
+    readonly property bool isStoreGame: isEpicGame || isGogGame
     property bool isInPlaceImported: false
     property string epicInstallDir: ""
+    property string gogInstallDir: ""
+    readonly property string storeInstallDir: isEpicGame ? epicInstallDir : gogInstallDir
 
     signal gameRemoved(string gameId)
 
@@ -32,9 +36,11 @@ Popup {
 
         let gMap = (uiController && uiController.gameManager) ? uiController.gameManager.getGameMap(gameId) : ({})
         isEpicGame = Boolean(gMap && gMap.isEpic)
+        isGogGame = Boolean(gMap && gMap.isGog)
         isInPlaceImported = Boolean(gMap && gMap.epicInPlaceImported)
         epicInstallDir = (gMap && gMap.epicInstallDir) ? gMap.epicInstallDir : ""
-        deleteEpicFilesToggle.checked = isEpicGame && !isInPlaceImported
+        gogInstallDir = (gMap && gMap.gogInstallDir) ? gMap.gogInstallDir : ""
+        deleteEpicFilesToggle.checked = (isEpicGame && !isInPlaceImported) || (isGogGame && gogInstallDir.length > 0)
 
         if (targetPrefixId.length > 0 && targetPrefixId !== "default-prefix") {
             let pMap = uiController.prefixManager.getPrefixMap(targetPrefixId)
@@ -47,7 +53,7 @@ Popup {
 
         root.open()
         Qt.callLater(() => {
-            if (root.isEpicGame) deleteEpicFilesToggle.forceActiveFocus()
+            if (root.isStoreGame) deleteEpicFilesToggle.forceActiveFocus()
             else if (root.hasDedicatedPrefix) deletePrefixToggle.forceActiveFocus()
             else cancelBtn.forceActiveFocus()
         })
@@ -102,7 +108,9 @@ Popup {
                 }
 
                 Label {
-                    text: root.isEpicGame ? "Uninstall Epic Game" : "Remove from Library"
+                    text: root.isEpicGame
+                        ? "Uninstall Epic Game"
+                        : (root.isGogGame ? "Uninstall GOG Game" : "Remove from Library")
                     color: appSettings.textColor
                     font.pixelSize: 18
                     font.weight: Font.DemiBold
@@ -142,7 +150,7 @@ Popup {
             spacing: 16
 
             Label {
-                text: root.isEpicGame
+                text: root.isStoreGame
                     ? ("Are you sure you want to uninstall <b>" + (root.targetTitle ? root.targetTitle : "this game") + "</b> from your library?")
                     : ("Are you sure you want to remove <b>" + (root.targetTitle ? root.targetTitle : "this game") + "</b> from your Tsuki library?")
                 color: appSettings.textColor
@@ -154,18 +162,18 @@ Popup {
             }
 
             Label {
-                text: (root.isEpicGame && deleteEpicFilesToggle.checked)
-                    ? ("Game files on disk will be permanently deleted" + (root.epicInstallDir.length > 0 ? (":\n" + root.epicInstallDir) : "."))
+                text: (root.isStoreGame && deleteEpicFilesToggle.checked)
+                    ? ("Game files on disk will be permanently deleted" + (root.storeInstallDir.length > 0 ? (":\n" + root.storeInstallDir) : "."))
                     : "Your actual game files on disk will not be deleted."
-                color: (root.isEpicGame && deleteEpicFilesToggle.checked) ? "#ef4444" : appSettings.textSecColor
+                color: (root.isStoreGame && deleteEpicFilesToggle.checked) ? "#ef4444" : appSettings.textSecColor
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
 
-            // Epic Game Files Deletion Toggle Card
+            // Store Game Files Deletion Toggle Card (Epic & GOG)
             Rectangle {
-                visible: root.isEpicGame
+                visible: root.isStoreGame
                 Layout.fillWidth: true
                 radius: 10
                 color: appSettings.isEffectiveDark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.03)
@@ -192,7 +200,9 @@ Popup {
                         Label {
                             text: root.isInPlaceImported
                                 ? "In-place imported folder (unchecked by default so external files stay safe)"
-                                : "Removes the installed Epic game directory from disk"
+                                : (root.isGogGame
+                                    ? "Removes the installed GOG game directory from disk"
+                                    : "Removes the installed Epic game directory from disk")
                             color: appSettings.textSecColor
                             font.pixelSize: 11
                             wrapMode: Text.WordWrap
@@ -252,7 +262,7 @@ Popup {
                         id: deletePrefixToggle
                         checked: false
                         Keys.onUpPressed: (event) => {
-                            if (root.isEpicGame) {
+                            if (root.isStoreGame) {
                                 event.accepted = true
                                 deleteEpicFilesToggle.forceActiveFocus()
                             } else {
@@ -294,7 +304,7 @@ Popup {
                     Keys.onRightPressed: (event) => { event.accepted = true; removeBtn.forceActiveFocus() }
                     Keys.onUpPressed: (event) => {
                         if (root.hasDedicatedPrefix) { event.accepted = true; deletePrefixToggle.forceActiveFocus() }
-                        else if (root.isEpicGame) { event.accepted = true; deleteEpicFilesToggle.forceActiveFocus() }
+                        else if (root.isStoreGame) { event.accepted = true; deleteEpicFilesToggle.forceActiveFocus() }
                         else { event.accepted = false }
                     }
                 }
@@ -302,13 +312,13 @@ Popup {
                 M3Button {
                     id: removeBtn
                     objectName: "removeConfirmBtn"
-                    text: root.isEpicGame ? "Uninstall Game" : "Remove Game"
+                    text: root.isStoreGame ? "Uninstall Game" : "Remove Game"
                     iconSource: "qrc:/tsuki_app/icons/actions/trash.svg"
                     buttonType: "destructive"
                     onClicked: {
                         let gId = root.targetGameId
                         let delPrefix = root.hasDedicatedPrefix && deletePrefixToggle.checked
-                        let delFiles = root.isEpicGame && deleteEpicFilesToggle.checked
+                        let delFiles = root.isStoreGame && deleteEpicFilesToggle.checked
                         uiController.gameManager.removeGame(gId, delPrefix, delFiles)
                         root.close()
                         root.gameRemoved(gId)
@@ -316,7 +326,7 @@ Popup {
                     Keys.onLeftPressed: (event) => { event.accepted = true; cancelBtn.forceActiveFocus() }
                     Keys.onUpPressed: (event) => {
                         if (root.hasDedicatedPrefix) { event.accepted = true; deletePrefixToggle.forceActiveFocus() }
-                        else if (root.isEpicGame) { event.accepted = true; deleteEpicFilesToggle.forceActiveFocus() }
+                        else if (root.isStoreGame) { event.accepted = true; deleteEpicFilesToggle.forceActiveFocus() }
                         else { event.accepted = false }
                     }
                 }

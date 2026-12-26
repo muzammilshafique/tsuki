@@ -40,6 +40,7 @@ find_package(Qt6 REQUIRED COMPONENTS
     Concurrent
     Test
 )
+find_package(Qt6 QUIET COMPONENTS DBus)
 
 set(TSUKI_CORE_SOURCES
     src/core/Models.h
@@ -75,6 +76,8 @@ set(TSUKI_CORE_SOURCES
     src/services/EpicCloudSaveService.cpp
     src/services/EpicService.h
     src/services/EpicService.cpp
+    src/services/GogService.h
+    src/services/GogService.cpp
     src/services/GameManager.h
     src/services/GameManager.cpp
     src/ui/UiController.h
@@ -100,6 +103,10 @@ target_link_libraries(tsuki_core PUBLIC
 if(LIBSECRET_FOUND)
     target_link_libraries(tsuki_core PUBLIC PkgConfig::LIBSECRET)
     target_compile_definitions(tsuki_core PUBLIC TSUKI_HAS_LIBSECRET=1)
+endif()
+if(Qt6DBus_FOUND)
+    target_link_libraries(tsuki_core PUBLIC Qt6::DBus)
+    target_compile_definitions(tsuki_core PUBLIC TSUKI_HAS_DBUS=1)
 endif()
 
 # Leave TSUKI_VERSION empty by default so updates to the root VERSION file

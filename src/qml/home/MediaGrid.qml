@@ -110,7 +110,7 @@ Item {
         model: root.model
         cellWidth:  width > 1 ? Math.max(1, (width - 0.05) / root.columns) : appSettings.thumbScaleTarget
         cellHeight: Math.max(1, ((cellWidth - 16) * 1.5) + root.metaHeight)
-        cacheBuffer: Math.max(480, Math.round(appSettings.thumbScaleTarget * 2.5))
+        cacheBuffer: Math.max(320, Math.round(appSettings.thumbScaleTarget * 1.8))
 
         focus: true
         keyNavigationEnabled: false
@@ -355,14 +355,11 @@ Item {
         }
 
         populate: Transition {
-            SequentialAnimation {
-                PauseAnimation { duration: Math.min(Math.max(0, ViewTransition.index) * 25, 200) }
-                ParallelAnimation {
-                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "scale";   from: 0.96; to: 1; duration: 220; easing.type: Easing.OutCubic }
-                    NumberAnimation { property: "y"; from: ViewTransition.destination.y + 12; duration: 220; easing.type: Easing.OutCubic }
-                }
-            }
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        move: Transition {
+            NumberAnimation { properties: "x,y"; duration: 200; easing.type: Easing.OutCubic }
         }
 
         // ── Delegate (Exact Yoru Card Aesthetics) ────────────────────────────
@@ -382,6 +379,9 @@ Item {
             required property bool   isRunning
             required property bool   isNative
             required property bool   isEpic
+            required property bool   isGog
+            required property string gogGameId
+            required property string storeUrl
             required property bool   hasUpdate
 
             property bool isMenuOpen: false
@@ -395,12 +395,16 @@ Item {
                         { id: "back",        label: "Back",                                        icon: "qrc:/tsuki_app/icons/actions/back.svg",   accent: "default" }
                     ]
                 }
-                return [
+                let acts = [
                     { id: "details", label: "Details",                                  icon: "qrc:/tsuki_app/icons/actions/edit.svg",  accent: "default" },
                     { id: "pin",     label: cell.isPinned ? "Unpin" : "Pin to Top",     icon: "qrc:/tsuki_app/icons/actions/pin.svg",   accent: "default" },
-                    { id: "add_to",  label: "Add to",                                   icon: "qrc:/tsuki_app/icons/actions/add.svg",   accent: "default" },
-                    { id: "remove",  label: "Remove",                                   icon: "qrc:/tsuki_app/icons/actions/trash.svg", accent: "danger" }
+                    { id: "add_to",  label: "Add to",                                   icon: "qrc:/tsuki_app/icons/actions/add.svg",   accent: "default" }
                 ]
+                if (cell.storeUrl && cell.storeUrl.length > 0) {
+                    acts.push({ id: "store_page", label: "Store Page", icon: "qrc:/tsuki_app/icons/actions/shortcut.svg", accent: "default" })
+                }
+                acts.push({ id: "remove", label: "Remove", icon: "qrc:/tsuki_app/icons/actions/trash.svg", accent: "danger" })
+                return acts
             }
             readonly property int menuItemCount: menuActions.length
 
@@ -452,6 +456,10 @@ Item {
                     uiController.gameManager.toggleFavorite(cell.gameId)
                 } else if (aid === "collections") {
                     root.openCollectionDialog(cell.gameId, cell.title)
+                } else if (aid === "store_page") {
+                    if (cell.storeUrl && cell.storeUrl.length > 0) {
+                        Qt.openUrlExternally(cell.storeUrl)
+                    }
                 } else if (aid === "remove") {
                     root.openRemoveGameDialog(cell.gameId, cell.title, cell.prefixId)
                 }
@@ -922,20 +930,25 @@ Item {
                         }
                     }
 
-                    // 1. Persistent Epic Store Badge (toggleable in Settings)
+                    // 1. Persistent Store Text Badge — EPIC or GOG (toggleable in Settings)
                     Rectangle {
                         objectName: "epicCardBadge"
-                        visible: cell.isEpic && appSettings.showEpicBadge
-                        width: 24; height: 24; radius: 12
+                        visible: (cell.isEpic || cell.isGog) && appSettings.showEpicBadge
+                        height: 22
+                        width: storeBadgeLbl.implicitWidth + 12
+                        radius: 11
                         color: Qt.rgba(0, 0, 0, 0.78)
                         border.color: Qt.rgba(1, 1, 1, 0.28)
                         border.width: 1
 
-                        YIcon {
+                        Label {
+                            id: storeBadgeLbl
                             anchors.centerIn: parent
-                            size: 14
-                            source: "qrc:/tsuki_app/icons/nav/epic-filled.svg"
+                            text: cell.isGog ? "GOG" : "EPIC"
                             color: "#ffffff"
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.4
                         }
                     }
 
@@ -1003,7 +1016,16 @@ Item {
             }
         }
 
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: mediaGridScrollBar
+    }
+
+    ScrollBar {
+        id: mediaGridScrollBar
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: -22
+        policy: ScrollBar.AsNeeded
     }
 
     // ── Empty State / Search Indicator (Matching Yoru Layout) ────────────────

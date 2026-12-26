@@ -54,6 +54,9 @@ public:
         IsNativeRole,
         SourceRole,
         IsEpicRole,
+        IsGogRole,
+        GogGameIdRole,
+        StoreUrlRole,
         EpicAppNameRole,
         HasUpdateRole
     };
@@ -94,6 +97,8 @@ public:
 
     Q_INVOKABLE QVariantMap get(int row) const;
     Q_INVOKABLE void reload();
+    void updateGameInPlace(const QString& gameId, const GameRecord& record, const QList<int>& roles = {});
+    void syncDynamicRoles(const QList<int>& roles);
 
 signals:
     void filterTypeChanged();
@@ -104,6 +109,9 @@ signals:
     void countChanged();
 
 private:
+    QList<GameRecord> buildVisibleGames() const;
+    void applyVisibleGamesDiff(const QList<GameRecord>& next, bool allowReset);
+
     DatabaseManager* m_db;
     RunnerManager* m_runnerMgr;
     LaunchPipeline* m_launchPipeline;
@@ -115,6 +123,7 @@ private:
     QStringList m_activeFilters;
     QStringList m_activeCategories;
     QString m_searchQuery;
+    bool m_needsFullReset = true;
     QList<GameRecord> m_visibleGames;
 };
 
@@ -174,6 +183,21 @@ public:
                                          const QString& bannerPath = QString(),
                                          const QString& logoPath = QString(),
                                          bool inPlaceImported = false);
+
+    Q_INVOKABLE QString registerGogGame(const QString& gogGameId,
+                                        const QString& title,
+                                        const QString& executablePath,
+                                        const QString& installDir,
+                                        const QString& platform = QStringLiteral("windows"),
+                                        const QString& storeUrl = QString(),
+                                        const QString& coverPath = QString(),
+                                        const QString& bannerPath = QString(),
+                                        const QString& runnerId = QString(),
+                                        const QString& prefixMode = QStringLiteral("default-prefix"),
+                                        const QString& customPrefixName = QString(),
+                                        const QString& customPrefixLocation = QString(),
+                                        const QString& prefixArch = QStringLiteral("win64"),
+                                        const QString& workingDirectory = QString());
 
     Q_INVOKABLE bool updateGameDetails(const QString& gameId, const QVariantMap& updates);
     Q_INVOKABLE bool setGameArtwork(const QString& gameId,

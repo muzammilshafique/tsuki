@@ -5,6 +5,7 @@
 #include "services/DownloadManager.h"
 #include "services/EpicCloudSaveService.h"
 #include "services/EpicService.h"
+#include "services/GogService.h"
 #include "services/GameManager.h"
 #include "services/LaunchPipeline.h"
 #include "services/PrefixManager.h"
@@ -25,7 +26,7 @@
 #include <QTimer>
 
 #ifndef TSUKI_VERSION
-#define TSUKI_VERSION "0.2.4"
+#define TSUKI_VERSION "0.3.0"
 #endif
 
 int main(int argc, char *argv[]) {
@@ -46,14 +47,15 @@ int main(int argc, char *argv[]) {
 
   QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
   QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+  QCoreApplication::setOrganizationName(QStringLiteral("Tsuki"));
+  QCoreApplication::setApplicationName(QStringLiteral("TsukiLauncher"));
+  QGuiApplication::setApplicationDisplayName(QStringLiteral("Tsuki"));
+  QCoreApplication::setApplicationVersion(QStringLiteral(TSUKI_VERSION));
+  QGuiApplication::setDesktopFileName(
+      QStringLiteral("io.github.muzammilshafique.tsuki"));
 
   QApplication app(argc, argv);
   Tsuki::AppSettings::registerApplicationFonts();
-  app.setOrganizationName(QStringLiteral("Tsuki"));
-  app.setApplicationName(QStringLiteral("TsukiLauncher"));
-  app.setApplicationDisplayName(QStringLiteral("Tsuki"));
-  app.setApplicationVersion(QStringLiteral(TSUKI_VERSION));
-  app.setDesktopFileName(QStringLiteral("io.github.muzammilshafique.tsuki"));
   app.setWindowIcon(QIcon(QStringLiteral(":/tsuki_app/icons/brand/tsuki.svg")));
 
   QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -112,11 +114,15 @@ int main(int argc, char *argv[]) {
                                  &launchPipeline);
   epicService.setGameManager(&gameManager);
   epicService.restorePendingDownloads();
+  Tsuki::GogService gogService(&dbManager, &appSettings);
+  gogService.setDownloadManager(&downloadManager);
+  gogService.setGameManager(&gameManager);
   Tsuki::UiController uiController(
       &dbManager, &appSettings, &downloadManager, &runnerManager,
       &prefixManager, &winetricksManager, &controllerManager,
       &steamGridDbService, &launchPipeline, &diagnosticsManager, &gameManager,
       &epicService, &cloudSaveService, &umuIdResolver);
+  uiController.setGogService(&gogService);
 
   if (parser.isSet(launchOption)) {
     const QString gameId = parser.value(launchOption).trimmed();

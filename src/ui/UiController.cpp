@@ -121,6 +121,13 @@ void UiController::updateCursorVisibility(bool hide) {
     }
 }
 
+void UiController::setGogService(GogService* gogService) {
+    m_gogSvc = gogService;
+    if (m_gogSvc) {
+        connect(m_gogSvc, &GogService::operationStatus, this, &UiController::toastRequested);
+    }
+}
+
 void UiController::setKeyboardNavActive(bool active) {
     if (m_isKeyboardNavActive == active) return;
     m_isKeyboardNavActive = active;
@@ -286,6 +293,12 @@ QSet<QString> collectAllActiveArtPaths(DatabaseManager* db) {
     if (!db) return paths;
     for (const EpicLibraryItem& item : db->getAllEpicLibraryItems()) {
         for (const QString& raw : {item.coverPath, item.bannerPath, item.logoPath}) {
+            const QString clean = normalizedLocalArtPath(raw);
+            if (!clean.isEmpty()) paths.insert(clean);
+        }
+    }
+    for (const GogLibraryItem& item : db->getAllGogLibraryItems()) {
+        for (const QString& raw : {item.coverPath, item.bannerPath}) {
             const QString clean = normalizedLocalArtPath(raw);
             if (!clean.isEmpty()) paths.insert(clean);
         }
@@ -477,6 +490,44 @@ StorageScanResult scanOrCleanEpicArtworkCache(DatabaseManager* db, bool performD
     return res;
 }
 
+StorageScanResult scanOrCleanGogArtworkCache(DatabaseManager* db, bool performDelete) {
+    StorageScanResult res;
+    const QString artRootPath = AppSettings::artworkDir();
+    QDir artRoot(artRootPath);
+    if (!artRoot.exists()) return res;
+
+    const QSet<QString> installedFiles = collectInstalledGameArtPaths(db);
+    const QFileInfoList subDirs = artRoot.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo& sd : subDirs) {
+        if (!sd.fileName().startsWith(QStringLiteral("gog_"))) continue;
+        QDirIterator it(sd.absoluteFilePath(), QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            it.next();
+            const QFileInfo fi = it.fileInfo();
+            const QString clean = QDir::cleanPath(fi.absoluteFilePath());
+            if (installedFiles.contains(clean)) continue;
+            const qint64 sz = fi.size();
+            if (performDelete) {
+                if (QFile::remove(clean)) {
+                    res.bytes += sz;
+                    ++res.files;
+                }
+            } else {
+                res.bytes += sz;
+                ++res.files;
+            }
+        }
+        if (performDelete) {
+            removeEmptySubdirs(sd.absoluteFilePath());
+            QDir d(sd.absoluteFilePath());
+            if (d.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
+                artRoot.rmdir(sd.fileName());
+            }
+        }
+    }
+    return res;
+}
+
 } // namespace
 
 QVariantMap UiController::getStorageCleaningStats() const {
@@ -484,6 +535,7 @@ QVariantMap UiController::getStorageCleaningStats() const {
     const StorageScanResult logs = scanLogs(m_launchPipeline);
     const StorageScanResult oldArt = scanOrCleanOldArtwork(m_db, false);
     const StorageScanResult epicArt = scanOrCleanEpicArtworkCache(m_db, false);
+    const StorageScanResult gogArt = scanOrCleanGogArtworkCache(m_db, false);
     const qint64 cleanAllBytes = cache.bytes + logs.bytes + oldArt.bytes;
     const int cleanAllFiles = cache.files + logs.files + oldArt.files;
 
@@ -500,6 +552,9 @@ QVariantMap UiController::getStorageCleaningStats() const {
     m[QStringLiteral("epicArtworkBytes")] = epicArt.bytes;
     m[QStringLiteral("epicArtworkFiles")] = epicArt.files;
     m[QStringLiteral("epicArtworkFormatted")] = DownloadManager::formatBytes(epicArt.bytes);
+    m[QStringLiteral("gogArtworkBytes")] = gogArt.bytes;
+    m[QStringLiteral("gogArtworkFiles")] = gogArt.files;
+    m[QStringLiteral("gogArtworkFormatted")] = DownloadManager::formatBytes(gogArt.bytes);
     m[QStringLiteral("cleanAllBytes")] = cleanAllBytes;
     m[QStringLiteral("cleanAllFiles")] = cleanAllFiles;
     m[QStringLiteral("cleanAllFormatted")] = DownloadManager::formatBytes(cleanAllBytes);
@@ -566,6 +621,26 @@ QVariantMap UiController::clearEpicArtworkCache() {
         res.files > 0
             ? QStringLiteral("Cleared %1 of Epic thumbnail cache (%2 file(s)).").arg(freedStr).arg(res.files)
             : QStringLiteral("No cached Epic thumbnails to clear."),
+        false);
+    return {{QStringLiteral("freedBytes"), res.bytes},
+            {QStringLiteral("removedFiles"), res.files},
+            {QStringLiteral("freedFormatted"), freedStr}};
+}
+
+QVariantMap UiController::clearGogArtworkCache() {
+    const StorageScanResult res = scanOrCleanGogArtworkCache(m_db, true);
+    if (m_db) {
+        m_db->clearGogLibraryArtworkPaths();
+    }
+    if (m_gogSvc) {
+        m_gogSvc->resetCachedArtworkState();
+    }
+    emit storageStatsChanged();
+    const QString freedStr = DownloadManager::formatBytes(res.bytes);
+    emit toastRequested(
+        res.files > 0
+            ? QStringLiteral("Cleared %1 of GOG artwork cache (%2 file(s)).").arg(freedStr).arg(res.files)
+            : QStringLiteral("No cached GOG artwork to clear."),
         false);
     return {{QStringLiteral("freedBytes"), res.bytes},
             {QStringLiteral("removedFiles"), res.files},

@@ -12,6 +12,7 @@
 #include "../services/DiagnosticsManager.h"
 #include "../services/GameManager.h"
 #include "../services/EpicService.h"
+#include "../services/GogService.h"
 #include "../services/EpicCloudSaveService.h"
 #include "../services/UmuIdResolver.h"
 #include <QObject>
@@ -41,6 +42,7 @@ class UiController : public QObject {
     Q_PROPERTY(Tsuki::DiagnosticsManager* diagnosticsManager READ diagnosticsManager CONSTANT)
     Q_PROPERTY(Tsuki::SteamGridDbService* steamGridDb READ steamGridDb CONSTANT)
     Q_PROPERTY(Tsuki::EpicService* epicService READ epicService CONSTANT)
+    Q_PROPERTY(Tsuki::GogService* gogService READ gogService CONSTANT)
     Q_PROPERTY(Tsuki::EpicCloudSaveService* cloudSaveService READ cloudSaveService CONSTANT)
     Q_PROPERTY(Tsuki::UmuIdResolver* umuIdResolver READ umuIdResolver CONSTANT)
 
@@ -82,6 +84,8 @@ public:
     DiagnosticsManager* diagnosticsManager() const { return m_diagMgr; }
     SteamGridDbService* steamGridDb() const { return m_sgdb; }
     EpicService* epicService() const { return m_epicSvc; }
+    GogService* gogService() const { return m_gogSvc; }
+    void setGogService(GogService* gogService);
     EpicCloudSaveService* cloudSaveService() const { return m_cloudSaveSvc; }
     UmuIdResolver* umuIdResolver() const { return m_umuResolver; }
 
@@ -96,6 +100,7 @@ public:
     Q_INVOKABLE QVariantMap clearLogsStorage();
     Q_INVOKABLE QVariantMap clearOldArtworkStorage();
     Q_INVOKABLE QVariantMap clearEpicArtworkCache();
+    Q_INVOKABLE QVariantMap clearGogArtworkCache();
     Q_INVOKABLE QVariantMap clearAllCleanableStorage();
 
     // Yoru-compatible search & card actions
@@ -130,6 +135,7 @@ private:
     DiagnosticsManager* m_diagMgr;
     GameManager* m_gameMgr;
     EpicService* m_epicSvc = nullptr;
+    GogService* m_gogSvc = nullptr;
     EpicCloudSaveService* m_cloudSaveSvc = nullptr;
     UmuIdResolver* m_umuResolver = nullptr;
 

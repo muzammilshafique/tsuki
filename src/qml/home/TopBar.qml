@@ -27,6 +27,7 @@ Rectangle {
         { key: "linux",     label: "Linux Only" },
         { key: "windows",   label: "Windows Only" },
         { key: "epic",      label: "Epic Only" },
+        { key: "gog",       label: "GOG Only" },
         { key: "favourite", label: "Favourite" },
         { key: "local",     label: "Local" }
     ]
