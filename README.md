@@ -105,6 +105,16 @@ ctest --test-dir build --output-on-failure
 sudo cmake --install build
 ```
 
+## Community
+
+Have questions, feedback, or need help? Come hang out on Discord:
+
+<p align="left">
+  <a href="https://discord.gg/SMYDCxJEH6">
+    <img src="https://img.shields.io/badge/Join%20the%20Tsuki%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Tsuki Discord" />
+  </a>
+</p>
+
 ## License
 
 Licensed under the [GNU General Public License v3.0 or later](LICENSE).
