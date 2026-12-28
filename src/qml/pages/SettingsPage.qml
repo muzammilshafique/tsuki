@@ -1141,11 +1141,22 @@ Page {
                 Layout.topMargin: 4
                 radius: 20
                 color: appSettings.sidebarColor
-                border.color: appSettings.sidebarDividerColor
-                border.width: 1
+                border.width: 0
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: 150 } }
-                Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: "transparent"
+                    border.color: appSettings.sidebarDividerColor
+                    border.width: 1
+                    z: 10
+                    opacity: appSettings.syncSidebarColor ? 0.0 : 1.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                    Behavior on border.color { ColorAnimation { duration: 150 } }
+                }
 
                 Keys.onUpPressed: (event) => {
                     event.accepted = true
@@ -1381,10 +1392,21 @@ Page {
                 radius: 20
                 clip: true
                 color: appSettings.surfaceContainerLow
-                border.color: appSettings.isEffectiveDark ? Qt.rgba(1, 1, 1, 0.06) : appSettings.borderColor
-                border.width: 1
+                border.width: 0
                 Behavior on color { ColorAnimation { duration: 150 } }
-                Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: parent.radius
+                    color: "transparent"
+                    border.color: appSettings.isEffectiveDark ? Qt.rgba(1, 1, 1, 0.06) : appSettings.borderColor
+                    border.width: 1
+                    z: 10
+                    opacity: appSettings.syncSidebarColor ? 0.0 : 1.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                    Behavior on border.color { ColorAnimation { duration: 150 } }
+                }
 
                 ScrollView {
                     id: settingsScroll

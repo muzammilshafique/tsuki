@@ -695,7 +695,7 @@ QColor AppSettings::sidebarDividerColor() const {
   }
   if (!isEffectiveDark())
     return QColor(QStringLiteral("#e2e8f0"));
-  return QColor(255, 255, 255, 16);
+  return QColor(QStringLiteral("#202025"));
 }
 
 QColor AppSettings::sidebarTextSecColor() const {

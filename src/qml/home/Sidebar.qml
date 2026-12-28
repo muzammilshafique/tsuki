@@ -134,6 +134,9 @@ Rectangle {
     Rectangle {
         anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
         width: 1; color: appSettings.sidebarDividerColor
+        opacity: appSettings.syncSidebarColor ? 0.0 : 1.0
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
         Behavior on color { ColorAnimation { duration: 150 } }
     }
 
